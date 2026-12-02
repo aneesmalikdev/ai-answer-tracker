@@ -6,6 +6,8 @@
 // all of them. CLAUDE.md has the rule for changing one.
 
 export * from './engine.ts';
+export * from './errors.ts';
 export * from './metrics.ts';
 export * from './parser.ts';
 export * from './queue.ts';
+export * from './responses.ts';

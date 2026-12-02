@@ -122,3 +122,30 @@ These are the interfaces between the parallel tracks. The engine and queue inter
 ### Agent setup
 
 `CLAUDE.md` carries the commands and the rules that every session needs. `.claude/settings.json` denies reading `.env` and `.env.*` and leaves `.env.example` readable. The rule was tested: a read of a file named `.env.<something>` was refused and `.env.example` opened.
+
+## Contracts for the answer routes and the error body (2 December 2026)
+
+Added after Phase 0 so the API and the dashboard can be built at the same time. Both are in `packages/core/src/contracts`.
+
+### `GET /responses` and `GET /responses/:id` (`responses.ts`)
+
+**The two routes, plus the metrics routes, carry everything the dashboard's pages show.** The list feeds the grid of one prompt and the "answers behind this number" links. The detail feeds the page of one answer. No contract was written for the project, brand, prompt, and run routes, because no page needs them.
+
+- **The list takes filters the design does not name:** `projectId`, `brandId`, `status`, `from`, and `to`, besides run, prompt, and engine. A mention rate can only be traced to its answers with a brand filter and a day filter.
+- **The list returns `total`,** the number of answers that match on all pages together. It is the number a reader compares with a sample size on the dashboard.
+- **Paging is by id, newest first:** `limit` (100 by default, 500 at most) and `cursor`, the last id of the page before. Rejected: page numbers with an offset, which skip or repeat rows when new answers arrive between two requests.
+- **Each list row carries its prompt's text and its first brand.** `firstBrand` is null both when the answer names no tracked brand and while it is not parsed, so the row also carries `parseStatus` to tell the two apart.
+- **The list also returns every engine,** so the grid has all its columns even when one engine has no rows.
+- **`sampleNo` starts at 1.** The design does not say; the collector must number samples 1, 2, 3.
+- **The detail returns each mention with its brand's name, aliases, and case flag,** which is what the parser matched on. The page highlights occurrences from those. Rejected: returning highlight ranges. The `mentions` table stores only the first offset, so ranges would need a second function from the parser or a new column.
+- **Neither route returns `raw`.** The routes are public, and the provider's payload is large and not needed by any page.
+- **The status lists are repeated here** and not imported from `@tracker/db`, so the contracts still depend on zod alone. A compile-time test fails when the two copies differ.
+
+### The error body (`errors.ts`)
+
+**Every error is `{ "error": { "code", "message", "issues"? } }`.** A success body never has a top-level `error` key.
+
+- **Six codes, each with one HTTP status:** `bad_request` 400, `unauthorized` 401, `not_found` 404, `conflict` 409, `rate_limited` 429, `internal` 500. The map is a constant, `API_ERROR_STATUS`, so the API and its tests cannot disagree.
+- **`issues` lists the values that failed validation,** each with a path such as `aliases.0`.
+- Rejected: Fastify's default body (`statusCode`, `error`, `message`). Its codes are framework names, and a validation failure arrives as one string. The API therefore needs its own error handler and not-found handler.
+- Rejected: one code per situation (`brand_exists`, `prompt_not_found`). Six codes are enough for a client to decide what to do, and the message says the rest.
