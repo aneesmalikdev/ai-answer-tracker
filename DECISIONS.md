@@ -1,0 +1,124 @@
+# Decisions
+
+What was chosen, what was rejected, and why. One entry per phase. Parallel tracks write theirs to `decisions/<track>.md`.
+
+## Phase 0: workspace, schema, tests, CI, and contracts (2 December 2026)
+
+Versions were checked on the day, not recalled. Each choice below names what it was checked against.
+
+### Runtime and language
+
+**Node.js 26, which runs the TypeScript files directly. There is no build step.**
+Node.js 26 is the active LTS line (since 28 October 2026), and its type stripping is stable and on by default: `node src/main.ts` works. `tsc` only checks types (`noEmit`). `.nvmrc` says 26, which is what CI uses. `engines` allows 24 as well, the previous LTS, where the same feature works.
+
+- Rejected: compiling every package to `dist` with `tsc`. Tests and `pnpm db:migrate` would then need a build first, and every change to a shared package would need a rebuild before another package saw it.
+- Rejected: `tsx`. It is a second tool doing what Node.js now does itself.
+- The cost is three rules, each enforced by a compiler flag: imports name the `.ts` file (`allowImportingTsExtensions`), types are imported with `import type` (`verbatimModuleSyntax`), and no enums or parameter properties (`erasableSyntaxOnly`). One gap is left: an import of `./x.js` passes the type check and the tests but fails in Node.js, so an ESLint rule rejects it.
+
+**TypeScript 6.0, not 7.0.**
+TypeScript 7 is the `latest` tag on npm, but `typescript-eslint` supports TypeScript below 6.1 only, and the TypeScript 7.0 announcement says 7.0 ships without the compiler API that such tools need.
+
+- Rejected: TypeScript 7 for `tsc` with TypeScript 6 installed beside it under an npm alias for ESLint. That is the route the TypeScript team documents, but it means two compilers that can disagree. Move to 7 when `typescript-eslint` supports it.
+
+**Strict settings.** `strict` plus `noUncheckedIndexedAccess`, so `items[i]` is `T | undefined`. `lib` is `esnext` without `dom`, so browser globals do not type-check in server code. `types: ["node"]` is listed because TypeScript 6 no longer loads `@types` packages on its own.
+
+### Workspace
+
+**pnpm 12 workspaces with five packages:** `apps/api`, `apps/worker`, `apps/web`, `packages/core`, `packages/db`, named `@tracker/<folder>`. The names do not contain the project's name, so renaming the project touches no import.
+
+- **Packages export their source.** Each `package.json` points `exports` at `./src/...ts`. Node.js, Vitest, and `tsc` all read the same files, and nothing has to be built before something else works.
+- **`@tracker/core` exports only the contracts** (`src/contracts`): types, zod schemas, and constants. It needs zod and nothing else, so the dashboard can import it without pulling server code into the browser bundle. The implementation folders that later phases create (`engines`, `collector`, `queue`, `parser`, and `prices.ts`) are already listed in `exports` as `@tracker/core/<name>`, so the session that creates one does not edit a shared `package.json`.
+- **Dependency order is `core` → `db`**, never the reverse, because the collector lives in `core` and needs the database. The contract files import `@tracker/db` only in tests.
+- **Lint, format, type check, and test tools are installed once, at the root.**
+- **`allowBuilds: protobufjs: false`.** pnpm 12 refuses to run a dependency's install script until the script is reviewed. The one that asked (`protobufjs`, through `@google-cloud/tasks`) only prints a version warning, so it stays off.
+- **`vite` is `^8.4.0`, not 8.4.1.** pnpm 12 skips versions published less than a day ago, and 8.4.1 came out the same morning. The default was kept and no exception added.
+- Rejected: Turborepo or Nx. With no build there is nothing for them to cache.
+
+### Database
+
+**PostgreSQL 18, the same major version locally, in CI, and on Cloud SQL.** PostgreSQL 19 was released on 19 November 2026. Cloud SQL's default is 18 and its version list does not include 19 yet.
+
+**`docker-compose.yml`** has a fixed project name, so several checkouts on one machine share one server and do not fight over port 5432. The port is bound to `127.0.0.1` because the password is a known local value.
+
+**The SQL files are the source of truth, applied by a small runner (`packages/db/src/migrate.ts`).** It applies `migrations/*.sql` in name order, each file in one transaction together with the row that records it in `schema_migrations`. An advisory lock makes a second migrator wait for the first.
+
+- Rejected: generating migrations with `drizzle-kit` from `schema.ts`. The SQL would then be generated output with JSON snapshots beside it. The schema should stay readable as SQL, and snapshot files conflict when two branches change the schema.
+- Rejected: Drizzle's own migrator. It needs the journal that `drizzle-kit` writes.
+- The cost: `schema.ts` is written by hand and could drift from the SQL. `schema.test.ts` compares every table, column, type, nullability, and list of allowed status values with the migrated database and fails on any difference.
+
+**Drizzle ORM 0.45 with the `pg` driver.** 0.45 is the stable release; 1.0 is still a release candidate. `pg` is the most widely used PostgreSQL driver for Node.js.
+
+- Rejected: `postgres.js`. It would also work. It is less familiar to most readers.
+
+**Ids are JavaScript numbers.** The columns are `bigint`, and Drizzle reads them with `mode: 'number'`. A number is exact up to 2^53 and can go into JSON; a BigInt cannot. `cost_usd` is read as a number for the same reason.
+
+**Row types end in `Row`** (`ResponseRow`, `BrandRow`), so none of them hides a global such as `Response`.
+
+**`DATABASE_URL` falls back to the docker-compose database** when it is not set, so a clean clone needs no `.env` to migrate and test. In production a missing `DATABASE_URL` is an error.
+
+**`.env` is loaded by Node.js** (`--env-file-if-exists`), not by a `dotenv` dependency. Vitest does not load it, so tests cannot reach whatever `.env` points at.
+
+### Tests
+
+**Vitest 5, one root config.** Each workspace package is a test project, and `--project <name>` runs one.
+
+**Every test file gets its own database.** `createTestDatabase()` creates a database with a random name on the local server, migrates it, and drops it afterwards. Files cannot see each other's rows, so several packages run their database tests at the same time.
+
+- Rejected: wrapping each test in a transaction that is rolled back. The collector's tests need real commits on several connections (`for update skip locked`), and a rolled-back transaction cannot show that.
+- Rejected: one shared database that is emptied between tests. Parallel files would empty each other's tables.
+- Rejected: a schema per test file. It is lighter, but every connection must then set `search_path`.
+
+**The contracts are tested against the schema at compile time.** `parser.test.ts` states that a parsed mention is a `mentions` row without the columns the worker adds. The check runs in `pnpm typecheck`, so a drift between `packages/core` and `packages/db` fails CI.
+
+### Lint and format
+
+**ESLint 10 with the recommended rules of `typescript-eslint`, and Prettier with one setting (single quotes).**
+
+- Rejected: the type-aware rule sets. They catch unawaited promises, but every linted file must then belong to a `tsconfig`, which adds configuration. Revisit if a missing `await` causes a bug.
+- `pnpm lint` also runs `prettier --check`, so formatting is enforced in CI. There is no script that formats the whole tree: with several sessions in one folder it would rewrite files that belong to someone else.
+- ESLint 10 reads a config file placed inside a package for that package's files. The dashboard can add its own rules without editing the root config.
+
+### CI
+
+**One GitHub Actions job: lint, type check, migrate, test, with a PostgreSQL 18 service container.**
+
+- `pnpm/setup` installs pnpm (from `packageManager`), Node.js (from `.nvmrc`), and the dependencies with a frozen lockfile. It is the action the pnpm documentation now recommends. It is pinned to a commit because it is third-party code.
+- The service container uses the same user, password, and database as `docker-compose.yml`, so CI runs the same commands as a clean clone, with no `DATABASE_URL`.
+- `permissions: contents: read`, because the job only reads the repository.
+
+### Contracts (`packages/core/src/contracts`)
+
+These are the interfaces between the parallel tracks. The engine and queue interfaces were fixed in the project's design before this phase. Where the design was silent or ambiguous, this is what was chosen.
+
+**Engines.** `EngineAdapter`, `EngineAnswer`, and `EngineError` are the design's declarations, unchanged.
+
+- `EngineError` gained a constructor, `new EngineError(kind, message, { httpStatus, retryAfterMs, cause })`. The design lists the fields only, and strict TypeScript does not allow a required field without one.
+- The fake adapter takes one of the four real ids. The id type has four members, and the `engines` table holds the same four, so `fake` is not an id. Tests and local runs use four fakes behind the real ids.
+
+**Queue.** `TaskQueue` is the design's interface, unchanged.
+
+- Enqueueing a dedupe key the queue already holds resolves. It is not an error, because a duplicate is the case the key exists for.
+- The parse queue is named `parse` (`PARSE_QUEUE`). The design does not name it.
+- The parse payload is `{ responseId, parserVersion }`, both positive integers. The dedupe key format is a type, `parse-<responseId>-v<parserVersion>`.
+
+**Parser.** `ParserInput` is the answer text, the adapter's citations, and the project's brands. `ParserOutput` is mentions and citations, with the field names of the two tables.
+
+- The parser does not know the response id, and the version is a constant, so the worker adds `responseId` and `parserVersion` when it stores a result.
+- `firstOffset` is a JavaScript string index into the NFKC-normalised text, because that is the text the parser matches on. Code that highlights a mention must normalise the answer the same way first.
+- A brand whose domain is cited but whose name is not in the text has no mention. The `mentions` table requires a position and a snippet, and such a brand has neither. Its citation still carries the brand id.
+- A brand's `domain` is its registrable domain in lower case (`example.com`). The parser compares it with the registrable domain of each cited URL, so seed data and the API must store it in that form.
+
+**Metrics.** The design defines the metrics but not the response bodies.
+
+- Every measured value is one of three objects, and each carries its sample size `n`: a rate (`value`, `count`, `n`), a mean (`value`, `n`), or percentiles (`p50`, `p95`, `n`). The schemas reject a value without samples, samples without a value, and a count above `n`.
+- Rates are fractions from 0 to 1. The dashboard formats them.
+- A day is the UTC date of the run's slot, not of the answer's completion, so all samples of one run fall on one day.
+- `from` and `to` are inclusive days and both optional. Every response reports the first and last day that have data, which is the range the dashboard's footer prints.
+- Visibility is grouped per brand: overall, per engine (a table row), and per day (a chart line). The brand, engine, and day combination is not returned, because no page shows it.
+- Disagreement follows the metric's definition literally: among groups with at least 2 answers, the share whose answers do not all name the same first brand. An answer that names no tracked brand counts as "no brand". A group where no answer names a brand therefore counts as agreeing and stays in the sample.
+- Set similarity counts two answers that both mention no brand as 1.
+- Retry rate is the share of calls that needed more than one attempt. Latency percentiles cover successful calls. Cost per 1,000 calls is 1,000 times the mean estimated cost.
+
+### Agent setup
+
+`CLAUDE.md` carries the commands and the rules that every session needs. `.claude/settings.json` denies reading `.env` and `.env.*` and leaves `.env.example` readable. The rule was tested: a read of a file named `.env.<something>` was refused and `.env.example` opened.
