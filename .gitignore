@@ -1,0 +1,19 @@
+# Private planning document. It must never be committed.
+project-plan.md
+
+node_modules/
+dist/
+coverage/
+.vitest/
+.next/
+
+# Secrets live in .env. Only the empty template is committed.
+.env
+.env.*
+!.env.example
+
+# Per-user Claude Code settings. The shared .claude/settings.json is committed.
+.claude/settings.local.json
+
+.DS_Store
+*.log

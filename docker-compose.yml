@@ -1,0 +1,30 @@
+# Local PostgreSQL for development and tests.
+# The user, password, and database are fixed local values. packages/db falls
+# back to them when DATABASE_URL is not set, and CI uses the same ones.
+
+# A fixed project name, so every checkout of this repository on one machine
+# shares one database server and none of them fights over port 5432.
+name: ai-answer-tracker
+
+services:
+  postgres:
+    # The same major version as Cloud SQL runs in production.
+    image: postgres:18
+    environment:
+      POSTGRES_USER: tracker
+      POSTGRES_PASSWORD: tracker
+      POSTGRES_DB: tracker
+    ports:
+      # Reachable from this machine only.
+      - '127.0.0.1:5432:5432'
+    volumes:
+      # From PostgreSQL 18 the image keeps its data under /var/lib/postgresql.
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U tracker -d tracker']
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+volumes:
+  postgres-data:

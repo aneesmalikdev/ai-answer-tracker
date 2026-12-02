@@ -1,0 +1,9 @@
+packages:
+  - apps/*
+  - packages/*
+
+# pnpm runs a dependency's install script only when the package is listed here
+# with `true`. protobufjs comes in through @google-cloud/tasks, and its script
+# only prints a version warning, so it stays off.
+allowBuilds:
+  protobufjs: false

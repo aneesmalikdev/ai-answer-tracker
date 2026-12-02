@@ -1,0 +1,23 @@
+{
+  "name": "@tracker/core",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/contracts/index.ts",
+    "./engines": "./src/engines/index.ts",
+    "./collector": "./src/collector/index.ts",
+    "./queue": "./src/queue/index.ts",
+    "./parser": "./src/parser/index.ts",
+    "./prices": "./src/prices.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc"
+  },
+  "dependencies": {
+    "@google-cloud/tasks": "^7.3.1",
+    "@tracker/db": "workspace:*",
+    "pino": "^10.4.0",
+    "zod": "^4.6.7"
+  }
+}

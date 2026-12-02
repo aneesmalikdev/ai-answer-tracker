@@ -1,0 +1,25 @@
+{
+  "compilerOptions": {
+    // Node.js runs the .ts files as they are, so tsc only checks types and writes nothing.
+    "noEmit": true,
+    "target": "esnext",
+    // No "dom": this is server code, and browser globals should not type-check.
+    "lib": ["esnext"],
+    "module": "nodenext",
+    // TypeScript 6 loads no @types packages unless they are listed.
+    "types": ["node"],
+
+    "strict": true,
+    // items[i] is `T | undefined`, so reading past the end of an array is a type error.
+    "noUncheckedIndexedAccess": true,
+
+    // The three rules that keep a file runnable by Node.js without a build:
+    // no enums or parameter properties, `import type` for types, and imports that name the .ts file.
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
+    "allowImportingTsExtensions": true,
+
+    // Do not type-check the .d.ts files of dependencies.
+    "skipLibCheck": true
+  }
+}
