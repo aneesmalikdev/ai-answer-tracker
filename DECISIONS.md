@@ -1,6 +1,6 @@
 # Decisions
 
-What was chosen, what was rejected, and why. One entry per phase. Parallel tracks write theirs to `decisions/<track>.md`.
+What was chosen, what was rejected, and why. One entry per step, newest last.
 
 ## Phase 0: workspace, schema, tests, CI, and contracts (2 December 2026)
 

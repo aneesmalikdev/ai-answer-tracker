@@ -21,7 +21,7 @@ Run from the repository root. Needs Node.js 24 or newer (CI runs 26), pnpm 12, a
 - `apps/api` and `apps/worker` are Fastify services. `apps/web` is a placeholder until the dashboard is scaffolded. Next.js then needs `transpilePackages: ['@tracker/core']` in its config and `allowImportingTsExtensions` in its `tsconfig.json`, because `@tracker/core` is TypeScript source.
 - `packages/db` holds the SQL migrations, the Drizzle schema, `createDb()`, and the test helper.
 - `packages/core/src/contracts` holds the shared types and zod schemas. `@tracker/core` exports exactly this folder.
-- `packages/core/src/<engines|collector|queue|parser>/index.ts` and `src/prices.ts` are already mapped to `@tracker/core/<name>`. Their owners create the files.
+- `packages/core/src/<engines|collector|queue|parser>/index.ts` and `src/prices.ts` are already mapped to `@tracker/core/<name>`. Later steps create the files.
 
 ## Code rules
 
@@ -34,6 +34,8 @@ Node.js runs the `.ts` files as they are. There is no build step and no `dist`.
 - A database test calls `createTestDatabase()` from `@tracker/db/testing` in `beforeAll` and `t.drop()` in `afterAll`. Every test file gets its own migrated database.
 - Tests and local development use the fake engine adapter. No test calls a paid API.
 - New environment variables go into `.env.example` with no value.
+- Do not change `packages/core/src/contracts` without asking Anees. The other packages are built against it.
+- A schema change is a new numbered file (`0002_<name>.sql`) plus the matching edit to `packages/db/src/schema.ts`. Never edit a migration that has been applied.
 
 ## Rules for every session
 
@@ -41,15 +43,16 @@ Node.js runs the `.ts` files as they are. There is no build step and no `dist`.
 - Ask Anees before anything that costs money or goes public: a paid API call, a GCP resource, a deploy, or making the repository public.
 - Never read, print, or ask for a key. Keys live in `.env` (git-ignored) and in Secret Manager. `.claude/settings.json` denies reading `.env` files.
 - Check current documentation; do not recall it. This covers model ids, API shapes, prices, CLI flags, and library versions.
-- Stay in the scope your prompt gives you, and meet its "done when" list before starting anything else.
+- Stay in the scope of the step you are given, and meet its "done when" list before starting anything else.
 
-## Parallel work
+## One step at a time, on main
 
-Several sessions build at the same time, each on its own branch.
+Anees must be able to explain and defend every line of this project. So the work goes one step at a time, and he reviews each step before the next one starts.
 
-- Edit only the folders your prompt assigns you. If you need a change anywhere else, including the root config files, ask Anees.
-- Do not change `packages/core/src/contracts` without asking Anees. Every track builds against it.
-- Only one session writes migrations. A schema change is a new numbered file (`0002_<name>.sql`) plus the matching edit to `packages/db/src/schema.ts`. Never edit a file that has been applied.
-- Write your decisions (chosen, rejected, why) to `decisions/<track>.md`, not to `DECISIONS.md`, so branches do not conflict.
-- A new dependency changes `pnpm-lock.yaml`. If it conflicts in a merge, run `pnpm install` and commit the result.
-- Before you finish, `pnpm lint`, `pnpm typecheck`, and `pnpm test` must pass.
+1. Read `project-plan.md` before the first step. It is the build plan, a local file that is not committed. Do only the step you are given, then stop.
+2. Before writing code, show the approach, the alternatives you rejected, and why. Wait for the go-ahead.
+3. Work directly on `main`. Do not commit or push: leave the changes uncommitted so Anees can read the diff. Keep a change small enough to read in about 30 minutes, and pause partway for review if a step is larger.
+4. Say when `pnpm lint`, `pnpm typecheck`, and `pnpm test` pass.
+5. After Anees approves, suggest one commit with a message that names the step. He commits and pushes. Then watch the CI run and fix it if it fails.
+6. Draft the step's entry in `DECISIONS.md`: chosen, rejected, and why. Anees rewrites it in his own words.
+7. Walk Anees through the diff. Then ask five questions a senior engineer would ask about the step, one at a time, and correct his answers.
