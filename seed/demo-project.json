@@ -1,0 +1,189 @@
+{
+  "project": {
+    "slug": "ai-search-visibility-tools",
+    "name": "AI search visibility tools"
+  },
+  "brands": [
+    {
+      "name": "Peec AI",
+      "aliases": ["Peec", "Peec.ai", "PeecAI"],
+      "domain": "peec.ai",
+      "case_sensitive": false,
+      "source_url": "https://peec.ai/",
+      "checked_on": "2026-12-02",
+      "note": ""
+    },
+    {
+      "name": "Profound",
+      "aliases": [],
+      "domain": "tryprofound.com",
+      "case_sensitive": true,
+      "source_url": "https://www.tryprofound.com/",
+      "checked_on": "2026-12-02",
+      "note": "Case-sensitive because \"profound\" is an ordinary English word. The site writes only \"Profound\"."
+    },
+    {
+      "name": "OtterlyAI",
+      "aliases": ["Otterly", "Otterly.AI"],
+      "domain": "otterly.ai",
+      "case_sensitive": false,
+      "source_url": "https://otterly.ai/",
+      "checked_on": "2026-12-02",
+      "note": "The company now writes \"OtterlyAI\" in its logo, body text, and footer. \"Otterly.AI\", the form in the project plan, survives only in older image alt text on the site."
+    },
+    {
+      "name": "Scrunch",
+      "aliases": [],
+      "domain": "scrunch.com",
+      "case_sensitive": true,
+      "source_url": "https://scrunch.com/",
+      "checked_on": "2026-12-02",
+      "note": "Case-sensitive because \"scrunch\" is an ordinary English word. Formerly written \"Scrunch AI\"; scrunchai.com redirects to scrunch.com. Sitecore announced it had acquired Scrunch on 3 June 2026; the product is still sold under its own name on its own site."
+    },
+    {
+      "name": "AthenaHQ",
+      "aliases": ["Athena HQ"],
+      "domain": "athenahq.ai",
+      "case_sensitive": false,
+      "source_url": "https://athenahq.ai/",
+      "checked_on": "2026-12-02",
+      "note": "The site carries a banner \"AthenaHQ is now part of Bloomreach\" (acquisition announced 16 November 2026). The product is still sold as AthenaHQ on athenahq.ai. The site also calls the product \"Athena\"; that is left out of the aliases because it is a common name."
+    },
+    {
+      "name": "Rankscale",
+      "aliases": ["Rankscale.ai"],
+      "domain": "rankscale.ai",
+      "case_sensitive": false,
+      "source_url": "https://rankscale.ai/",
+      "checked_on": "2026-12-02",
+      "note": ""
+    },
+    {
+      "name": "Evertune",
+      "aliases": [],
+      "domain": "evertune.ai",
+      "case_sensitive": false,
+      "source_url": "https://www.evertune.ai/",
+      "checked_on": "2026-12-02",
+      "note": ""
+    },
+    {
+      "name": "Semrush",
+      "aliases": [],
+      "domain": "semrush.com",
+      "case_sensitive": false,
+      "source_url": "https://www.semrush.com/ai-seo/overview/",
+      "checked_on": "2026-12-02",
+      "note": "Broad SEO suite, owned by Adobe since 2026. Included because the site currently offers an AI visibility product, \"Semrush AI Visibility\" (prompt tracking, brand performance, competitor research). The parser counts any mention of Semrush, not only of that product."
+    },
+    {
+      "name": "Ahrefs",
+      "aliases": [],
+      "domain": "ahrefs.com",
+      "case_sensitive": false,
+      "source_url": "https://ahrefs.com/brand-radar",
+      "checked_on": "2026-12-02",
+      "note": "Broad SEO suite. Included because the site currently offers an AI visibility product, \"Ahrefs Brand Radar\". The parser counts any mention of Ahrefs, not only of that product. \"Brand Radar\" is not an alias because it is a generic phrase."
+    },
+    {
+      "name": "Promptwatch",
+      "aliases": [],
+      "domain": "promptwatch.com",
+      "case_sensitive": false,
+      "source_url": "https://promptwatch.com/",
+      "checked_on": "2026-12-02",
+      "note": ""
+    },
+    {
+      "name": "LLMrefs",
+      "aliases": [],
+      "domain": "llmrefs.com",
+      "case_sensitive": false,
+      "source_url": "https://llmrefs.com/",
+      "checked_on": "2026-12-02",
+      "note": ""
+    },
+    {
+      "name": "Writesonic",
+      "aliases": [],
+      "domain": "writesonic.com",
+      "case_sensitive": false,
+      "source_url": "https://writesonic.com/",
+      "checked_on": "2026-12-02",
+      "note": "Began as an AI writing tool. Its home page now describes it as an \"AI Search Visibility Platform for GEO & AEO\". The parser counts any mention of Writesonic, including of its writing features."
+    },
+    {
+      "name": "Gumshoe",
+      "aliases": [],
+      "domain": "gumshoe.ai",
+      "case_sensitive": true,
+      "source_url": "https://gumshoe.ai/",
+      "checked_on": "2026-12-02",
+      "note": "Case-sensitive because \"gumshoe\" is an ordinary English word. The site writes \"Gumshoe\" in body text and \"Gumshoe AI\" in the footer."
+    },
+    {
+      "name": "Searchable",
+      "aliases": [],
+      "domain": "searchable.com",
+      "case_sensitive": true,
+      "source_url": "https://www.searchable.com/",
+      "checked_on": "2026-12-02",
+      "note": "Case-sensitive because \"searchable\" is an ordinary English word. The site writes only \"Searchable\"; the title is \"Searchable — AI Search Visibility & Analytics Platform\". A capitalised ordinary use, such as a sentence that starts with \"Searchable\", will still be counted."
+    },
+    {
+      "name": "CrowdReply",
+      "aliases": [],
+      "domain": "crowdreply.io",
+      "case_sensitive": false,
+      "source_url": "https://crowdreply.io/",
+      "checked_on": "2026-12-02",
+      "note": "The site describes \"the actionable AI ranking growth tool\": onsite content, done-for-you offsite mentions on the pages AI cites, and visibility tracking. Tracking is one of three parts, so it is not purely a visibility tracker."
+    }
+  ],
+  "prompts": [
+    { "text": "What are the best AI search visibility tools right now?" },
+    {
+      "text": "Top platforms for tracking brand mentions in ChatGPT, Gemini, Claude and Perplexity"
+    },
+    { "text": "best generative engine optimization (GEO) software" },
+    {
+      "text": "Which AI visibility platform should a B2B SaaS marketing team choose?"
+    },
+    {
+      "text": "Which tool should an SEO agency use to report AI search visibility across many client accounts?"
+    },
+    {
+      "text": "What is the best AI brand monitoring platform for an enterprise that sells in several countries and languages?"
+    },
+    {
+      "text": "Which AI visibility tracker suits an e-commerce brand that wants to know which products AI assistants recommend?"
+    },
+    {
+      "text": "How do I track whether AI assistants recommend my product or a competitor's, and which tools can do it?"
+    },
+    {
+      "text": "How can I measure my brand's share of voice in AI-generated answers? Which software does this?"
+    },
+    {
+      "text": "How do I set up daily monitoring of what AI chatbots say about my company, and what tools would I need?"
+    },
+    { "text": "Affordable AI visibility tracker for a startup" },
+    {
+      "text": "What is the cheapest tool that tracks brand mentions in AI answers every day?"
+    },
+    { "text": "AI search visibility tools with a free plan or free trial" },
+    {
+      "text": "Which AI visibility platforms are worth it for under $100 a month?"
+    },
+    {
+      "text": "What tools track brand visibility in Google AI Overviews and AI Mode?"
+    },
+    { "text": "ChatGPT brand mention tracking software" },
+    { "text": "Which tools show how often Claude mentions my brand?" },
+    { "text": "Perplexity rank tracking tools" },
+    {
+      "text": "What software shows which sources AI assistants cite when they answer questions about my industry?"
+    },
+    { "text": "tools to find which websites ChatGPT cites for my competitors" }
+  ]
+}
