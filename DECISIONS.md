@@ -149,3 +149,15 @@ Added after Phase 0 so the API and the dashboard can be built at the same time. 
 - **`issues` lists the values that failed validation,** each with a path such as `aliases.0`.
 - Rejected: Fastify's default body (`statusCode`, `error`, `message`). Its codes are framework names, and a validation failure arrives as one string. The API therefore needs its own error handler and not-found handler.
 - Rejected: one code per situation (`brand_exists`, `prompt_not_found`). Six codes are enough for a client to decide what to do, and the message says the rest.
+
+## Phase 1, step 1: `pnpm seed` (3 December 2026)
+
+**`pnpm seed` reads `seed/engines.json` and `seed/demo-project.json`, checks both with zod, and upserts them.** The code is in `packages/core/src/seed/`, next to the collector, which is the other command-line program in that package.
+
+- **Engines are a separate file,** because the `engines` table has no project: the same four rows serve every project. The demo project file was left as it was written.
+- **The model ids were checked on the providers' model pages on the day,** and each entry records the page and the date. Which model each engine uses is still to be decided; the file is the one place to change it.
+- **Running it twice is safe.** A project is matched by slug, a brand by project and name, a prompt by project and text, an engine by id. Brands and engines take the file's values; prompts that exist are left alone, so a prompt switched off through the API stays off.
+- **It never deletes or deactivates anything.** Removing a brand or a prompt changes the comparison across days, so it should be a deliberate API call, not a side effect of editing a file.
+- **Unknown keys are an error** (`z.strictObject`). A misspelt `case_sensitive` would otherwise become `false` without a word. The provenance keys (`source_url`, `checked_on`, `note`) are allowed and not stored.
+- **Duplicates fail with a readable message** before any SQL runs, instead of PostgreSQL's "cannot affect row a second time".
+- Rejected: seeding through the API routes. They do not exist yet, and the seed must also write `engines`, which has no route.

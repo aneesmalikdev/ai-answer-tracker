@@ -11,7 +11,8 @@
     "lint": "eslint . && prettier --check .",
     "typecheck": "pnpm -r typecheck",
     "test": "vitest run",
-    "db:migrate": "pnpm --filter @tracker/db migrate"
+    "db:migrate": "pnpm --filter @tracker/db migrate",
+    "seed": "pnpm --filter @tracker/core seed"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

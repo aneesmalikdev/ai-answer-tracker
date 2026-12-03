@@ -1,0 +1,40 @@
+{
+  "engines": [
+    {
+      "id": "openai",
+      "label": "OpenAI API, web search on",
+      "model": "gpt-6.2-sol",
+      "web_search": true,
+      "enabled": true,
+      "source_url": "https://developers.openai.com/api/docs/models",
+      "checked_on": "2026-12-03"
+    },
+    {
+      "id": "anthropic",
+      "label": "Anthropic API, web search on",
+      "model": "claude-opus-5-5",
+      "web_search": true,
+      "enabled": true,
+      "source_url": "https://platform.claude.com/docs/en/about-claude/models/overview",
+      "checked_on": "2026-12-03"
+    },
+    {
+      "id": "google",
+      "label": "Gemini API, Google Search grounding on",
+      "model": "gemini-3.8-flash",
+      "web_search": true,
+      "enabled": true,
+      "source_url": "https://ai.google.dev/gemini-api/docs/models",
+      "checked_on": "2026-12-03"
+    },
+    {
+      "id": "perplexity",
+      "label": "Perplexity Agent API, Sonar with web search",
+      "model": "perplexity/sonar",
+      "web_search": true,
+      "enabled": true,
+      "source_url": "https://docs.perplexity.ai/getting-started/models",
+      "checked_on": "2026-12-03"
+    }
+  ]
+}
