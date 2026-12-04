@@ -211,3 +211,19 @@ Added after Phase 0 so the API and the dashboard can be built at the same time. 
 - **`error_code` is `http_<status>` when there is a status,** otherwise `timeout`, `network_error`, or `permanent_error`. The message is kept, cut to 1,000 characters.
 - **A successful attempt records no HTTP status,** because the adapter contract does not return one. Rejected: writing 200, which would be a guess.
 - **The cost comes from a function the caller passes in.** The command will pass the price table for real engines and zero for the fake one, so local runs do not use up the day's budget.
+
+## Phase 1, step 5: the collector loop and `pnpm collect` (3 December 2026)
+
+**`runCollector` plans the slot's run, starts two workers per engine, and closes the run when no worker finds more to do.** Each worker checks the budget, claims one response, calls `collectOne`, and repeats.
+
+- **A claim is one statement:** `update responses set status = 'running' where id in (select ... for update skip locked limit 1)`. Two collectors on one slot never take the same response, and neither waits for the other. That is what makes a double trigger harmless, and a test runs two collectors at once and counts the calls.
+- **A worker claims one response at a time.** Rejected: claiming a batch and working through it in memory. A batch holds rows the worker cannot start yet, and on a crash all of them wait out the stale timeout.
+- **A `running` response whose lock is older than 10 minutes was left by a crash and is claimed again.** Ten minutes is longer than three attempts with their waits, and every attempt refreshes the lock, so a live call is never taken over.
+- **When nothing is left to claim but another collector, or a dead one, still holds responses of that engine, the worker waits and looks again.** A collector restarted after a kill therefore finishes the whole run, including the responses the dead one was calling, once their locks go stale.
+- **Sample 1 of every prompt is claimed before sample 2 of any.** When the budget stops a run, every prompt still has an answer from every engine.
+- **Concurrency is per engine,** because rate limits are per provider. Two per engine is the starting value, set by `COLLECTOR_CONCURRENCY_PER_ENGINE`.
+- **The run ends `done` when every response is `ok`, `partial` when some failed or the budget stopped it, and stays `running` while another collector still works on it.**
+- **`pnpm collect` uses the fake engine unless `ENGINE_MODE=live`,** so a missing setting cannot spend money. Live mode refuses to start without `DAILY_BUDGET_USD`, or with a model the price table does not list.
+- **The command takes `--engines` and `--prompts`,** for the trial run on one engine and two prompts that comes before the schedule.
+- **The fake engine's costs are counted as zero,** so local runs do not use up the day's budget.
+- **The exit code is 0 for a `partial` run.** Cloud Run retries a job that exits with an error, and a retry cannot fix a failed response or a spent budget. Only a crash or a configuration error exits with 1.

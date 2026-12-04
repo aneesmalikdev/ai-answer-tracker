@@ -8,3 +8,12 @@ export {
   type CollectSettings,
 } from './collect-one.ts';
 export { planRun, slotOf, type PlanOptions } from './plan.ts';
+export {
+  claimNext,
+  DEFAULT_RUN_SETTINGS,
+  runCollector,
+  type RunDeps,
+  type RunOptions,
+  type RunSettings,
+  type RunSummary,
+} from './run.ts';

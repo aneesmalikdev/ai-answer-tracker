@@ -13,7 +13,8 @@
   },
   "scripts": {
     "typecheck": "tsc",
-    "seed": "node --env-file-if-exists=../../.env src/cli/seed.ts"
+    "seed": "node --env-file-if-exists=../../.env src/cli/seed.ts",
+    "collect": "node --env-file-if-exists=../../.env src/cli/collect.ts"
   },
   "dependencies": {
     "@google-cloud/tasks": "^7.3.1",

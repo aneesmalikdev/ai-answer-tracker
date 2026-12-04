@@ -12,7 +12,8 @@
     "typecheck": "pnpm -r typecheck",
     "test": "vitest run",
     "db:migrate": "pnpm --filter @tracker/db migrate",
-    "seed": "pnpm --filter @tracker/core seed"
+    "seed": "pnpm --filter @tracker/core seed",
+    "collect": "pnpm --filter @tracker/core collect"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
