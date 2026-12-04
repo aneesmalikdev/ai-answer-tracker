@@ -178,3 +178,22 @@ Added after Phase 0 so the API and the dashboard can be built at the same time. 
 - **An entry can have a start date.** Google has announced that Gemini 3.8 Flash doubles in price on 1 January 2027, and runs will continue past that day.
 - **Every model in `seed/engines.json` must have a price,** and a test checks it. The collector will refuse to call a model it cannot price, because a call it cannot price is a call the daily budget cannot see.
 - **Searches are priced per search for every provider.** Google bills grounding per search query the model runs, and its response does not report the billed count, so the adapter will count the queries the response lists.
+
+## Phase 1, step 3: planning a run and the daily budget (3 December 2026)
+
+### Planning (`packages/core/src/collector/plan.ts`)
+
+**A run is planned once, in one transaction: the `runs` row and every `pending` response together.** The unique key `(project_id, slot)` decides which collector plans it. A second collector waits on that key, inserts nothing, and loads the existing run.
+
+- **The responses are inserted by one `insert ... select`** over active prompts, enabled engines, and `generate_series(1, samples)`, with `on conflict do nothing`. One statement, however many rows.
+- **A restarted collector does not plan again.** Rejected: re-running the insert on every start, which would add a prompt created mid-slot to a run that is half done. A new prompt goes into the next slot's run instead.
+- **Only the engines the collector was asked to call get rows,** not every enabled engine. Without this, an engine with no API key would leave `pending` rows that no one will ever take.
+- **`promptLimit` asks only the first prompts,** for the trial run of two prompts that comes before the schedule.
+- **Samples are numbered from 1,** as the answer routes' contract expects.
+
+### The budget (`packages/core/src/collector/budget.ts`)
+
+**Spending is the sum of `cost_usd` over answers completed since midnight UTC, across all projects,** because the cap is on what the provider accounts spend, not on one project.
+
+- **The collector will check it before every call it claims, not only at the start.** A check at the start alone lets one run overshoot by the whole run: 240 calls. Checking before each claim limits the overshoot to the calls already in flight.
+- `sum()` is cast to `float8` in SQL, because `pg` returns a `numeric` sum as a string.
