@@ -368,3 +368,17 @@ One prompt ("What are the best AI search visibility tools right now?"), one samp
 - **Gemini reports no tool-use prompt tokens,** so its search results are not billed as input, and a Gemini answer costs about a seventh of the step's estimate. Its 4 searches were inside the free allowance.
 - **Perplexity's `search_web` key is as its docs show,** and its own `usage.cost` ($0.00555) matches the estimate ($0.00554). The answer had no `url_citation` annotations, so its citations are all 15 search results.
 - **At this rate a day of 20 prompts costs about $1.34,** under the $2.50 cap. One prompt is a small sample.
+
+## Phase 1, step 14: the contracts for projects, brands, prompts, and runs (4 December 2026)
+
+`contracts/projects.ts` and `contracts/runs.ts` hold the bodies and query strings of the routes still to build. Anees approved the draft before the files were written.
+
+- **A brand's name and a prompt's text never change, and nothing is deleted.** Answers and mentions point at them, so a change would relabel answers already collected. A prompt is retired with `active: false`; another name for a brand is an alias. `PATCH /prompts/:id` takes only `active`.
+- **Request bodies are strict objects,** so an unknown or misspelt key is a 400, as in the seed files. Query strings stay loose, as in `GET /responses`.
+- **A taken slug, brand name, or prompt text is a 409 `conflict`,** the error code that already exists for a unique key.
+- **Lists come inside `{ items }`,** like `GET /responses`, so a field can be added later without breaking a client. Projects, brands, and prompts are not paged: a project has tens of them. Runs are paged by cursor like answers.
+- **`PATCH /brands/:id` replaces `aliases` as a whole list** and takes `domain: null` to remove the domain. Answers parsed before a change keep their mentions until they are parsed again; Phase 2 decides when that happens.
+- **A run shows its answers counted by status, every status present, and its estimated cost,** in total and per engine.
+- **No route starts a run.** The plan had `POST /projects/:id/runs`. Starting a run spends money, and the API would need permission to run the collector job, which the setup keeps from the public service. `pnpm collect` and `gcloud run jobs execute` start one instead. Rejected: the API running the collector itself, which would give it the provider keys, while Cloud Run throttles a service's CPU once it has answered; and the API only planning the run for the next scheduled job, which runs once a day.
+- **The tests check at compile time that each contract row equals its `@tracker/db` row,** apart from times sent as text, and that the run statuses and triggers equal the database's lists.
+- **Open:** `seed.ts` keeps its own copy of the slug and domain checks. It can import `SlugSchema` and `DomainSchema` from here when the routes are built.

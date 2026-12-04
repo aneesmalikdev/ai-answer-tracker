@@ -9,5 +9,7 @@ export * from './engine.ts';
 export * from './errors.ts';
 export * from './metrics.ts';
 export * from './parser.ts';
+export * from './projects.ts';
 export * from './queue.ts';
 export * from './responses.ts';
+export * from './runs.ts';
