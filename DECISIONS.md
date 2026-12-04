@@ -227,3 +227,29 @@ Added after Phase 0 so the API and the dashboard can be built at the same time. 
 - **The command takes `--engines` and `--prompts`,** for the trial run on one engine and two prompts that comes before the schedule.
 - **The fake engine's costs are counted as zero,** so local runs do not use up the day's budget.
 - **The exit code is 0 for a `partial` run.** Cloud Run retries a job that exits with an error, and a retry cannot fix a failed response or a spent budget. Only a crash or a configuration error exits with 1.
+
+## Phase 1, step 6: the OpenAI adapter and the first paid run (3 December 2026)
+
+**The adapters call the providers with `fetch`, not with their SDKs.** Each answer is one POST, and the SDKs retry on their own, which would hide attempts from `call_attempts` and from the budget. All four adapters share `engines/http.ts`, the one place that turns HTTP statuses and network failures into `EngineError`s.
+
+- **408, 409, 429, and 5xx are retryable; other statuses are permanent.** A 429 whose error code says the account is out of credit or over a spending limit is permanent, because a retry cannot clear it. `retry-after` is read in seconds, milliseconds (`retry-after-ms`), or as a date.
+- **Anything shaped like an API key is cut out of error messages.** OpenAI's 401 message quotes part of the key, and error messages are stored and returned by the public answer route.
+- **OpenAI is asked through the Responses API with `tools: [{ "type": "web_search" }]`, the prompt as `input`, and nothing else** except `store: false`, so OpenAI does not keep a second copy of the answer. Whether to search is left to the model (`tool_choice` stays `auto`), as it is for a person using the product.
+- **The answer is the `output_text` parts of the message items.** `output_text` at the top level exists only in OpenAI's SDKs, not in the HTTP response.
+- **Citations are the `url_citation` annotations, one per URL, in order.**
+- **The search count is `tool_usage.web_search.num_requests`,** which OpenAI documents as the billable count. When it is missing, the adapter counts `web_search_call` items whose action is a search; opening a page is not a search.
+- **A refusal, an `incomplete` response, or a body of another shape is permanent.**
+- **Adapter tests use a fake `fetch` with responses shaped like the documentation's examples.** No test calls a paid API.
+
+### The first paid run, 3 December 2026
+
+OpenAI only, `gpt-6.2-sol`, 2 prompts × 3 samples, against the local database. All 6 calls succeeded on the first attempt, in 33 to 51 seconds each.
+
+| Per call | Average |
+|---|---|
+| Input tokens (most of it search content) | 35,300 |
+| Output tokens | 1,130 |
+| Billed searches | 3.5 |
+| Estimated cost | $0.117 |
+
+The 6 calls came to $0.70. A full day of 20 prompts × 3 samples would cost about $7 for OpenAI alone, above the $2 cap. Searches alone are about $0.035 a call, so a cheaper model still costs at least $2.10 a day at 60 calls. The schedule must not start until the sample count, the models, or the cap change.
