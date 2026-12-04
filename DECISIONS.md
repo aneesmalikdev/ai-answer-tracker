@@ -265,3 +265,14 @@ The 6 calls came to $0.70. A full day of 20 prompts × 3 samples would cost abou
 - **`pause_turn` is continued by sending the paused message back, at most twice.** The text, tokens, and searches of all parts are added up, and `raw` holds every part.
 - **Input tokens include cache reads and writes,** all priced at the base input rate. That errs high.
 - **A refusal (`stop_reason: "refusal"`) is permanent.**
+
+## Phase 1, step 8: the Gemini adapter (3 December 2026)
+
+**Google is asked through `generateContent` with `tools: [{ "google_search": {} }]`, the key in the `x-goog-api-key` header, and no generation settings.** It uses the shared `fetch` helper; Google's SDK was not needed for one request.
+
+- **The answer is the text of the first candidate's parts, without thought summaries.**
+- **Blocked answers are permanent:** `promptFeedback.blockReason`, or a finish reason such as `SAFETY` or `RECITATION`.
+- **Each source's `uri` is a Google redirect link, and its `title` is the source's domain.** Both are stored as they come. The parser in Phase 2 must read Google's domains from the title. Rejected for now: following each redirect to find the real URL, which costs one more request per source and may break Google's terms.
+- **Input tokens are the prompt plus the tool-use prompt (the search results); output tokens include thinking.** That is how Google's pricing page bills them.
+- **The search count is the number of queries in `webSearchQueries`.** Google bills each query the model runs, but the response does not report the billed count, so this is an estimate. The 5,000 free queries a month are ignored, so the cost errs high.
+- **Google sends its retry delay in the error body (`details[].retryDelay`), not in a `retry-after` header.** The shared error helper reads it when there is no header.

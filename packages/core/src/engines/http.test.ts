@@ -139,6 +139,32 @@ describe('redactKeys', () => {
   });
 });
 
+describe("Google's retry delay", () => {
+  it('is read from the error details when there is no header', () => {
+    const error = errorFromStatus('Gemini', 429, new Headers(), {
+      error: {
+        code: 429,
+        status: 'RESOURCE_EXHAUSTED',
+        message: 'Quota exceeded for requests per minute.',
+        details: [
+          { '@type': 'type.googleapis.com/google.rpc.QuotaFailure' },
+          {
+            '@type': 'type.googleapis.com/google.rpc.RetryInfo',
+            retryDelay: '12.5s',
+          },
+        ],
+      },
+    });
+
+    expect(error).toMatchObject({
+      kind: 'retryable',
+      retryAfterMs: 12_500,
+      message:
+        'Gemini returned HTTP 429 (RESOURCE_EXHAUSTED): Quota exceeded for requests per minute.',
+    });
+  });
+});
+
 describe('retryAfterMs', () => {
   it('reads seconds, milliseconds, and dates', () => {
     expect(retryAfterMs(new Headers({ 'retry-after': '2' }))).toBe(2000);

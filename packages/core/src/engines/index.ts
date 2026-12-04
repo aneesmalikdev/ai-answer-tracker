@@ -12,4 +12,5 @@ export {
   type FailureRule,
   type FakeAdapterOptions,
 } from './fake.ts';
+export { createGoogleAdapter } from './google.ts';
 export { createOpenAiAdapter } from './openai.ts';

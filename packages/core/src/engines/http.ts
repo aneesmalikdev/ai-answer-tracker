@@ -61,8 +61,16 @@ export function retryAfterMs(
   return Number.isNaN(date) ? undefined : Math.max(0, date - now);
 }
 
-/** The provider's error message and code, from the usual `{ error: {...} }` bodies. */
-function describe(body: unknown): { message?: string; code?: string } {
+/**
+ * The provider's error message and code, from the usual `{ error: {...} }`
+ * bodies, and Google's retry delay, which it sends in the body
+ * (`details[].retryDelay`, such as "12s") rather than in a header.
+ */
+function describe(body: unknown): {
+  message?: string;
+  code?: string;
+  retryDelayMs?: number;
+} {
   if (typeof body !== 'object' || body === null || !('error' in body))
     return {};
   const error = (body as { error: unknown }).error;
@@ -79,9 +87,17 @@ function describe(body: unknown): { message?: string; code?: string } {
   const codes = [detailCode, code, type, status].filter(
     (c): c is string => typeof c === 'string',
   );
+  const retryDelay = Array.isArray(details)
+    ? details
+        .map((d) => /^(\d+(?:\.\d+)?)s$/.exec(String(d?.retryDelay ?? '')))
+        .find((match) => match !== null)
+    : undefined;
   return {
     message: typeof message === 'string' ? message : undefined,
     code: codes.find((c) => OUT_OF_QUOTA_CODES.has(c)) ?? codes[0],
+    retryDelayMs: retryDelay
+      ? Math.round(Number(retryDelay[1]) * 1000)
+      : undefined,
   };
 }
 
@@ -96,7 +112,7 @@ export function errorFromStatus(
   headers: Headers,
   body: unknown,
 ): EngineError {
-  const { message, code } = describe(body);
+  const { message, code, retryDelayMs } = describe(body);
   const text = redactKeys(
     `${provider} returned HTTP ${status}${code ? ` (${code})` : ''}${message ? `: ${message}` : ''}`,
   );
@@ -106,7 +122,9 @@ export function errorFromStatus(
     (status === 408 || status === 409 || status === 429 || status >= 500);
   return new EngineError(retryable ? 'retryable' : 'permanent', text, {
     httpStatus: status,
-    retryAfterMs: retryable ? retryAfterMs(headers) : undefined,
+    retryAfterMs: retryable
+      ? (retryAfterMs(headers) ?? retryDelayMs)
+      : undefined,
   });
 }
 

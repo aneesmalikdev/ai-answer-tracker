@@ -4,6 +4,7 @@ import type { EngineAdapter, EngineId } from '../contracts/engine.ts';
 import { createFakeAdapter, type FakeAdapterOptions } from './fake.ts';
 import type { Fetch } from './http.ts';
 import { createAnthropicAdapter } from './anthropic.ts';
+import { createGoogleAdapter } from './google.ts';
 import { createOpenAiAdapter } from './openai.ts';
 
 /** `fake` calls nothing and is the default. `live` calls the providers and costs money. */
@@ -44,6 +45,8 @@ export function createAdapter(
       return createOpenAiAdapter(opts);
     case 'anthropic':
       return createAnthropicAdapter(opts);
+    case 'google':
+      return createGoogleAdapter(opts);
     default:
       throw new Error(`No live adapter is built for ${engine.id} yet`);
   }
