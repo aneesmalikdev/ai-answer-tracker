@@ -161,3 +161,20 @@ Added after Phase 0 so the API and the dashboard can be built at the same time. 
 - **Unknown keys are an error** (`z.strictObject`). A misspelt `case_sensitive` would otherwise become `false` without a word. The provenance keys (`source_url`, `checked_on`, `note`) are allowed and not stored.
 - **Duplicates fail with a readable message** before any SQL runs, instead of PostgreSQL's "cannot affect row a second time".
 - Rejected: seeding through the API routes. They do not exist yet, and the seed must also write `engines`, which has no route.
+
+## Phase 1, step 2: the fake engine and the price table (3 December 2026)
+
+### The fake adapter (`packages/core/src/engines/fake.ts`)
+
+**It implements the same `EngineAdapter` contract as the real ones, under one of the four real engine ids.** The collector cannot tell it apart, so every test of the collector runs the real code path. Rejected: a fifth engine id `fake`. The contracts, the `engines` table, and the dashboard would all have to know about an engine that never runs in production.
+
+- **Its answers name up to three of the project's brands and cite their domains,** chosen by a hash of the engine, prompt, and call number. Local runs then give the parser realistic input, and the same inputs always give the same answer.
+- **Failures are a function of the call number** (`failFirst`, `failRandomly`), so a test can say exactly which attempts fail. A delay that the caller's signal cuts short fails as a `timeout`, as a real call would.
+
+### The price table (`packages/core/src/prices.ts`)
+
+**Cost is tokens and searches times list prices, copied from each provider's pricing page with the date and the URL.** It is an estimate: free allowances and cached-input discounts are left out, so it errs high, which is the safe side for a budget.
+
+- **An entry can have a start date.** Google has announced that Gemini 3.8 Flash doubles in price on 1 January 2027, and runs will continue past that day.
+- **Every model in `seed/engines.json` must have a price,** and a test checks it. The collector will refuse to call a model it cannot price, because a call it cannot price is a call the daily budget cannot see.
+- **Searches are priced per search for every provider.** Google bills grounding per search query the model runs, and its response does not report the billed count, so the adapter will count the queries the response lists.
