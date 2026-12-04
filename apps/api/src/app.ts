@@ -1,11 +1,14 @@
 import rateLimit from '@fastify/rate-limit';
+import type { Database } from '@tracker/db';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { notFoundBody, registerErrorHandlers } from './errors.ts';
+import { responseRoutes } from './routes/responses.ts';
 
 /** Requests per minute that one client may make, on every route but /health. */
 export const RATE_LIMIT_PER_MINUTE = 120;
 
 export interface AppOptions {
+  db: Database;
   logger?: boolean;
   /** The value write routes expect in `x-admin-key`. Unset, they refuse every call. */
   adminKey?: string;
@@ -16,9 +19,7 @@ export interface AppOptions {
  * Builds the API server without starting it, so a test can call it with
  * `app.inject()` and no open port.
  */
-export async function buildApp(
-  opts: AppOptions = {},
-): Promise<FastifyInstance> {
+export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   const app = Fastify({
     // Fastify logs with pino, as JSON.
     logger: opts.logger ?? false,
@@ -46,6 +47,7 @@ export async function buildApp(
   app.get('/health', { config: { rateLimit: false } }, async () => ({
     status: 'ok',
   }));
+  responseRoutes(app, opts.db);
 
   return app;
 }

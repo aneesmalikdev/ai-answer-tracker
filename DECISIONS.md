@@ -325,3 +325,16 @@ Written and checked locally, not run on GCP. Every resource costs money, and Ane
 - **`@fastify/rate-limit` 11, 120 requests a minute per client, in memory,** on every route including unknown paths, except `/health`. In memory is right while the API runs on one instance; more instances would need a shared store.
 - **The client is the last `X-Forwarded-For` entry,** which Google's front end adds on Cloud Run. Google does not document this; it rests on a community answer on Google's developer forum, which cites a Google sample that sets Express's `trust proxy` to 1. Worth confirming on the deployed service by logging `request.ip` once. Fastify 5.12 refuses a plain hop count because it cannot check who the immediate peer is, so the API passes a function that trusts hop 0 only. That is safe on Cloud Run, where only Google's front end can reach the container.
 - **Open for Phase 3:** if the dashboard calls the API from its own server, every visitor shares the dashboard's address and its limit. It will need its own key or an exemption then.
+
+## Phase 1, step 12: `GET /responses` and `GET /responses/:id` (3 December 2026)
+
+The two routes return exactly the bodies in `contracts/responses.ts`; the tests parse every body with the contract's schema.
+
+- **Queries use Drizzle's query builder,** with one `sql` subquery for the first brand. The filters are a list of optional conditions joined with `and`, so each filter is one line and the count uses the same list as the page.
+- **The first brand is a subquery (`position = 1 … limit 1`), not a join.** Nothing in the schema stops two mentions of one answer from sharing position 1; a join would then repeat the answer and break paging. A subquery returns one row per answer whatever the parser writes.
+- **Paging is by cursor on the id, newest first,** as the contract says. The query reads one row more than the page to know whether there is a next page, so it needs no second query for that. `total` is a separate `count(*)` with the same filters, without the cursor.
+- **`from` and `to` are UTC calendar days of the run's slot, both included:** `slot >= from 00:00Z` and `slot < (to + 1 day) 00:00Z`.
+- **`engines` lists every row of the engines table in `ENGINE_IDS` order,** disabled ones too, so the dashboard's grid always has the same columns.
+- **The detail runs four queries:** the answer with its run, prompt, and engine, then its attempts, mentions, and citations in parallel. `mentions` and `citations` come from the parser's tables and stay empty until Phase 2; the adapter's own `responses.citations` and `raw` are not returned.
+- **The API now takes the database as an option (`buildApp({ db })`)** and closes the pool when it closes. It also closes on SIGTERM, which Cloud Run sends before stopping an instance, so requests in flight can finish.
+- **Not built: the routes for projects, brands, prompts, and runs.** They need request and response contracts, and the contracts do not change without Anees.

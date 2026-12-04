@@ -1,17 +1,23 @@
 import { ApiErrorSchema } from '@tracker/core';
+import { createDb } from '@tracker/db';
 import type { FastifyInstance } from 'fastify';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import * as z from 'zod';
 import { requireAdminKey } from './admin.ts';
-import { buildApp } from './app.ts';
+import { buildApp, type AppOptions } from './app.ts';
 import { HttpError, validate } from './errors.ts';
+
+// These tests never query the database. The pool connects only on a first
+// query, so it opens no connection here.
+const { db, pool } = createDb();
+afterAll(() => pool.end());
 
 let app: FastifyInstance;
 afterEach(() => app.close());
 
 /** The app with test routes added: each fails in its own way. */
-async function appWithProbes(opts: Parameters<typeof buildApp>[0] = {}) {
-  app = await buildApp(opts);
+async function appWithProbes(opts: Omit<AppOptions, 'db'> = {}) {
+  app = await buildApp({ db, ...opts });
   app.get('/probe', async () => ({ ok: true }));
   app.get('/probe/missing', async () => {
     throw new HttpError('not_found', 'No probe has id 9.');
