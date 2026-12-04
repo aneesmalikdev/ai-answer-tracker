@@ -197,3 +197,17 @@ Added after Phase 0 so the API and the dashboard can be built at the same time. 
 
 - **The collector will check it before every call it claims, not only at the start.** A check at the start alone lets one run overshoot by the whole run: 240 calls. Checking before each claim limits the overshoot to the calls already in flight.
 - `sum()` is cast to `float8` in SQL, because `pg` returns a `numeric` sum as a string.
+
+## Phase 1, step 4: `collectOne`, one call with retries (3 December 2026)
+
+**`collectOne(deps, responseId)` takes a response its caller has already claimed, calls the engine up to three times, writes one `call_attempts` row per attempt, and saves the answer or the failure.** It does not know whether the collector command or a queue worker called it, so Phase 4 can reuse it as it is.
+
+- **Retryable errors and timeouts are retried; permanent errors are not.** An adapter that throws anything other than an `EngineError` has a bug, recorded as `adapter_error` and not retried.
+- **The wait is the provider's `retry-after` when it sent one, otherwise exponential backoff with full jitter:** a random time up to 2 s, then up to 4 s, capped at 30 s. The jitter keeps workers that failed together from retrying together.
+- **A wait longer than 60 s ends the retries.** A `retry-after` of an hour usually means a spent quota; waiting it out would hold the run, and the response would look abandoned to other collectors.
+- **`responses.attempts` counts calls started, across restarts.** A call cut short by a crash still counts, so restarting cannot retry one response without end, and spending stays bounded. A response with no attempts left is marked `failed` with `attempts_exhausted` and no call is made.
+- **Each attempt refreshes `locked_at`,** which is what tells another collector that the response is still being worked on.
+- **The attempt row and the response update are written in one transaction,** so the attempts never disagree with the final status.
+- **`error_code` is `http_<status>` when there is a status,** otherwise `timeout`, `network_error`, or `permanent_error`. The message is kept, cut to 1,000 characters.
+- **A successful attempt records no HTTP status,** because the adapter contract does not return one. Rejected: writing 200, which would be a guess.
+- **The cost comes from a function the caller passes in.** The command will pass the price table for real engines and zero for the fake one, so local runs do not use up the day's budget.
