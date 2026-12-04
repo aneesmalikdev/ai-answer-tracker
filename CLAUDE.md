@@ -58,4 +58,4 @@ Anees must be able to explain and defend every line of this project. So the work
 4. Say when `pnpm lint`, `pnpm typecheck`, and `pnpm test` pass.
 5. After Anees approves, suggest one commit with a message that names the step. He commits and pushes. Then watch the CI run and fix it if it fails.
 6. Draft the step's entry in `DECISIONS.md`: chosen, rejected, and why. Anees rewrites it in his own words.
-7. Walk Anees through the diff. Then ask five questions a senior engineer would ask about the step, one at a time, and correct his answers.
+7. Walk Anees through the diff. Then ask three questions a senior engineer would ask about the step, one at a time, and correct his answers.
