@@ -33,7 +33,7 @@
       "model": "perplexity/sonar",
       "web_search": true,
       "enabled": true,
-      "source_url": "https://docs.perplexity.ai/getting-started/models",
+      "source_url": "https://docs.perplexity.ai/docs/agent-api/models",
       "checked_on": "2026-12-03"
     }
   ]

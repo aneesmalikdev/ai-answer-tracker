@@ -14,3 +14,4 @@ export {
 } from './fake.ts';
 export { createGoogleAdapter } from './google.ts';
 export { createOpenAiAdapter } from './openai.ts';
+export { createPerplexityAdapter } from './perplexity.ts';

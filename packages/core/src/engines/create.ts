@@ -6,6 +6,7 @@ import type { Fetch } from './http.ts';
 import { createAnthropicAdapter } from './anthropic.ts';
 import { createGoogleAdapter } from './google.ts';
 import { createOpenAiAdapter } from './openai.ts';
+import { createPerplexityAdapter } from './perplexity.ts';
 
 /** `fake` calls nothing and is the default. `live` calls the providers and costs money. */
 export type EngineMode = 'fake' | 'live';
@@ -47,7 +48,7 @@ export function createAdapter(
       return createAnthropicAdapter(opts);
     case 'google':
       return createGoogleAdapter(opts);
-    default:
-      throw new Error(`No live adapter is built for ${engine.id} yet`);
+    case 'perplexity':
+      return createPerplexityAdapter(opts);
   }
 }

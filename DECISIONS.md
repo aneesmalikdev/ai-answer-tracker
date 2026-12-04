@@ -276,3 +276,14 @@ The 6 calls came to $0.70. A full day of 20 prompts × 3 samples would cost abou
 - **Input tokens are the prompt plus the tool-use prompt (the search results); output tokens include thinking.** That is how Google's pricing page bills them.
 - **The search count is the number of queries in `webSearchQueries`.** Google bills each query the model runs, but the response does not report the billed count, so this is an estimate. The 5,000 free queries a month are ignored, so the cost errs high.
 - **Google sends its retry delay in the error body (`details[].retryDelay`), not in a `retry-after` header.** The shared error helper reads it when there is no header.
+
+## Phase 1, step 9: the Perplexity adapter (3 December 2026)
+
+**Perplexity is asked through the Agent API (`POST /v1/agent`), with model `perplexity/sonar` and `tools: [{ "type": "web_search" }]`.** The Sonar Chat Completions API shut down on 27 September 2026. Its replacement searches only when the request gives the model the web search tool. The prompt goes as `input`, with no `instructions`, and `store: false`, as for OpenAI.
+
+- **The answer is the `output_text` parts of the message items.**
+- **Citations are the answer's `url_citation` annotations when it has any, and otherwise every search result, one per URL.** Perplexity's guide calls the search results the source of truth for citations, and says the answer's `[n]` markers appear only when the prompt asks for them. Rejected: adding "cite your sources" to the prompt, because the tracker asks every engine the buyer's question as written; and parsing the `[n]` markers, which this prompt does not ask for. Perplexity's citations can therefore be wider than OpenAI's and Anthropic's, which count only sources the answer cites. `raw` keeps the whole response, so the parser in Phase 2 can narrow them.
+- **The search count is `usage.tool_calls_details.search_web.invocation`,** the key in Perplexity's example; billing is per invocation. Without it, each `search_results` item counts as one search.
+- **The cost is still estimated from the price table,** although Perplexity returns its own `usage.cost`. Storing the provider's figure would need a field the engine contract does not have.
+- **A status other than `completed`, or no answer text, is permanent.** An account out of credit gets HTTP 402, which is permanent like every status that is not 408, 409, 429, or 5xx.
+- **Not yet called live.** There is no Perplexity key yet. The first live run must confirm the response shape, the `search_web` key, and whether `url_citation` annotations appear.

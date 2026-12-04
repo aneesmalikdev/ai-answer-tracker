@@ -72,7 +72,7 @@ export const PRICES: readonly Price[] = [
     outputUsdPerMTok: 2.5,
     searchUsd: 2.5 / 1000,
     checkedOn: '2026-12-03',
-    sourceUrl: 'https://docs.perplexity.ai/getting-started/pricing',
+    sourceUrl: 'https://docs.perplexity.ai/docs/getting-started/pricing',
     note: 'The standard web_search tool is $2.50 per 1,000 invocations.',
   },
 ];
