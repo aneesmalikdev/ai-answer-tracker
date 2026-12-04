@@ -1,0 +1,339 @@
+#!/usr/bin/env bash
+# Sets up the tracker on Google Cloud for Phase 1: Cloud SQL, Secret Manager,
+# the API as a Cloud Run service, the collector as a Cloud Run job, and Cloud
+# Scheduler to start the collector once a day.
+#
+# Most steps create resources that cost money. Run them one at a time, in this
+# order, from a clean checkout of the commit to deploy:
+#
+#   export PROJECT_ID=<the GCP project id>
+#   infra/setup.sh apis        # turn on the Google Cloud APIs
+#   infra/setup.sh registry    # the Artifact Registry repository for the image
+#   infra/setup.sh database    # Cloud SQL instance, database, user, database-url secret
+#   infra/setup.sh secrets     # admin key, and asks for each provider's API key
+#   infra/setup.sh accounts    # one service account per workload, with its roles
+#   infra/setup.sh image       # builds the image of HEAD and pushes it
+#   infra/setup.sh migrate     # applies the SQL migrations, as a Cloud Run job
+#   infra/setup.sh seed        # loads seed/*.json, as a Cloud Run job
+#   infra/setup.sh api         # deploys the public API
+#   infra/setup.sh collector   # deploys the collector job (live: it spends money)
+#   infra/setup.sh schedule    # starts the collector every day at $SCHEDULE
+#
+# Every step can run again: it creates what is missing and updates the rest.
+# To deploy a new commit: image, migrate, api, collector.
+#
+# Needs gcloud, logged in as a project owner, and Docker.
+#
+# References, checked on 3 December 2026:
+#   https://docs.cloud.google.com/sql/docs/postgres/connect-run
+#   https://docs.cloud.google.com/run/docs/execute/jobs-on-schedule
+#   https://docs.cloud.google.com/run/docs/configuring/services/secrets
+#   https://docs.cloud.google.com/run/docs/authenticating/public
+
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+# Settings. Override any of them in the environment.
+PROJECT_ID="${PROJECT_ID:?Set PROJECT_ID to the GCP project id}"
+REGION="${REGION:-europe-west3}"
+# The engines the collector job asks. Each needs its API key in Secret Manager.
+ENGINES="${ENGINES:-openai,anthropic,google,perplexity}"
+PROJECT_SLUG="${PROJECT_SLUG:-ai-search-visibility-tools}"
+SAMPLES="${SAMPLES:-3}"
+# Every day at 06:00 UTC.
+SCHEDULE="${SCHEDULE:-0 6 * * *}"
+
+# gcloud reads the project from this variable, so no command needs --project.
+export CLOUDSDK_CORE_PROJECT="$PROJECT_ID"
+
+INSTANCE=tracker-db
+CONNECTION_NAME="$PROJECT_ID:$REGION:$INSTANCE"
+REPOSITORY="$REGION-docker.pkg.dev/$PROJECT_ID/tracker"
+IMAGE="$REPOSITORY/app:${IMAGE_TAG:-$(git rev-parse --short HEAD)}"
+
+die() {
+  echo "setup.sh: $*" >&2
+  exit 1
+}
+
+# The service account of one workload: api, collector, migrate, or scheduler.
+account() {
+  echo "tracker-$1@$PROJECT_ID.iam.gserviceaccount.com"
+}
+
+# The environment variable that holds an engine's API key, as in .env.example.
+key_variable() {
+  case "$1" in
+    openai) echo OPENAI_API_KEY ;;
+    anthropic) echo ANTHROPIC_API_KEY ;;
+    google) echo GEMINI_API_KEY ;;
+    perplexity) echo PERPLEXITY_API_KEY ;;
+    *) die "unknown engine: $1" ;;
+  esac
+}
+
+# Each secret is named after its variable: OPENAI_API_KEY is openai-api-key.
+secret_name() {
+  echo "$1" | tr 'A-Z_' 'a-z-'
+}
+
+engine_list() {
+  echo "$ENGINES" | tr ',' ' '
+}
+
+ensure_secret() {
+  gcloud secrets describe "$1" >/dev/null 2>&1 ||
+    gcloud secrets create "$1" --replication-policy=automatic
+}
+
+has_value() {
+  [[ -n "$(gcloud secrets versions list "$1" --filter=state:enabled \
+    --limit=1 --format='value(name)')" ]]
+}
+
+# Stores a value as the secret's newest version. The value goes through stdin,
+# so it is not in the command line or the shell history.
+store_secret() {
+  printf '%s' "$2" | gcloud secrets versions add "$1" --data-file=-
+}
+
+# Grants a service account read access to one secret, and no other.
+grant_secret() {
+  gcloud secrets add-iam-policy-binding "$1" \
+    --member="serviceAccount:$2" \
+    --role=roles/secretmanager.secretAccessor >/dev/null
+}
+
+step_apis() {
+  gcloud services enable \
+    run.googleapis.com \
+    sqladmin.googleapis.com \
+    secretmanager.googleapis.com \
+    cloudscheduler.googleapis.com \
+    artifactregistry.googleapis.com \
+    iam.googleapis.com
+}
+
+step_registry() {
+  gcloud artifacts repositories describe tracker --location="$REGION" \
+    >/dev/null 2>&1 ||
+    gcloud artifacts repositories create tracker \
+      --repository-format=docker \
+      --location="$REGION"
+}
+
+step_database() {
+  # The smallest instance: a shared-core tier, which only the Enterprise
+  # edition offers. It allows about 25 connections. Each process opens up to
+  # 10, so the API is capped at one instance (see step_api).
+  # A public IP with no authorized networks: only the Cloud Run connector and
+  # the Cloud SQL Auth Proxy, both checked by IAM, can reach it.
+  # The postgres user gets a random password that is not kept; the app has
+  # its own user. Reset it with `gcloud sql users set-password` if needed.
+  gcloud sql instances describe "$INSTANCE" >/dev/null 2>&1 ||
+    gcloud sql instances create "$INSTANCE" \
+      --database-version=POSTGRES_18 \
+      --edition=enterprise \
+      --tier=db-f1-micro \
+      --region="$REGION" \
+      --storage-type=SSD \
+      --storage-size=10 \
+      --availability-type=zonal \
+      --assign-ip \
+      --backup-start-time=02:00 \
+      --deletion-protection \
+      --root-password="$(openssl rand -hex 24)"
+
+  gcloud sql databases describe tracker --instance="$INSTANCE" \
+    >/dev/null 2>&1 ||
+    gcloud sql databases create tracker --instance="$INSTANCE"
+
+  # The app's password exists only here and in the database-url secret. It is
+  # hex, so it needs no escaping in a URL.
+  ensure_secret database-url
+  if ! gcloud sql users list --instance="$INSTANCE" --format='value(name)' |
+    grep -qx tracker; then
+    local password
+    password="$(openssl rand -hex 24)"
+    gcloud sql users create tracker --instance="$INSTANCE" \
+      --password="$password"
+    # Cloud Run mounts the instance's Unix socket under /cloudsql/, and pg
+    # reads the socket path from `host=`. The `localhost` before it is
+    # ignored by pg; it is there because `new URL()` rejects an empty host.
+    store_secret database-url \
+      "postgres://tracker:$password@localhost/tracker?host=/cloudsql/$CONNECTION_NAME"
+  fi
+}
+
+step_secrets() {
+  ensure_secret admin-key
+  has_value admin-key || store_secret admin-key "$(openssl rand -hex 32)"
+  echo "Read the admin key with: gcloud secrets versions access latest --secret=admin-key"
+
+  local engine name value
+  for engine in $(engine_list); do
+    name="$(secret_name "$(key_variable "$engine")")"
+    ensure_secret "$name"
+    has_value "$name" && continue
+    # Typed into this terminal, never into a chat, and not echoed.
+    read -rsp "Paste the $engine API key for $name, or press Enter to skip: " value
+    echo
+    if [[ -n "$value" ]]; then
+      store_secret "$name" "$value"
+    else
+      echo "Skipped $name. Leave $engine out of ENGINES until it has a value."
+    fi
+  done
+}
+
+step_accounts() {
+  local workload
+  for workload in api collector migrate scheduler; do
+    gcloud iam service-accounts describe "$(account "$workload")" \
+      >/dev/null 2>&1 ||
+      gcloud iam service-accounts create "tracker-$workload" \
+        --display-name="AI answer tracker: $workload"
+  done
+
+  # Connecting to Cloud SQL. The role is granted on the project; this
+  # project has only the one instance.
+  for workload in api collector migrate; do
+    gcloud projects add-iam-policy-binding "$PROJECT_ID" \
+      --member="serviceAccount:$(account "$workload")" \
+      --role=roles/cloudsql.client \
+      --condition=None >/dev/null
+    grant_secret database-url "$(account "$workload")"
+  done
+
+  grant_secret admin-key "$(account api)"
+  local engine
+  for engine in $(engine_list); do
+    grant_secret "$(secret_name "$(key_variable "$engine")")" \
+      "$(account collector)"
+  done
+  # The scheduler account gets one role, on the collector job itself, in
+  # step_schedule, because the job must exist first.
+}
+
+step_image() {
+  # The image is tagged with the commit, so it must hold exactly that commit.
+  [[ -z "$(git status --porcelain)" ]] ||
+    die "the working tree has changes; commit them first"
+  gcloud auth configure-docker "$REGION-docker.pkg.dev" --quiet
+  # Cloud Run runs linux/amd64 images.
+  docker build --platform linux/amd64 -t "$IMAGE" .
+  docker push "$IMAGE"
+  echo "Pushed $IMAGE"
+}
+
+# Deploys a one-off Cloud Run job that runs a CLI against Cloud SQL as the
+# migrate account, then runs it and waits.
+run_once() {
+  gcloud run jobs deploy "tracker-$1" \
+    --image="$IMAGE" \
+    --region="$REGION" \
+    --service-account="$(account migrate)" \
+    --set-cloudsql-instances="$CONNECTION_NAME" \
+    --set-secrets=DATABASE_URL=database-url:latest \
+    --command=node \
+    --args="$2" \
+    --max-retries=0 \
+    --task-timeout=10m
+  gcloud run jobs execute "tracker-$1" --region="$REGION" --wait
+}
+
+step_migrate() {
+  run_once migrate packages/db/src/cli/migrate.ts
+}
+
+step_seed() {
+  # Seeding again resets the seeded brands' aliases and domains to the file's
+  # values, undoing edits made through the API. Prompts are only added.
+  run_once seed packages/core/src/cli/seed.ts
+}
+
+step_api() {
+  # Public: the invoker IAM check is off, which Google recommends over
+  # granting the invoker role to allUsers. Write routes check x-admin-key.
+  # One instance at most, for the database's connection limit.
+  gcloud run deploy tracker-api \
+    --image="$IMAGE" \
+    --region="$REGION" \
+    --service-account="$(account api)" \
+    --add-cloudsql-instances="$CONNECTION_NAME" \
+    --set-secrets=DATABASE_URL=database-url:latest,ADMIN_KEY=admin-key:latest \
+    --no-invoker-iam-check \
+    --min-instances=0 \
+    --max-instances=1 \
+    --cpu=1 \
+    --memory=512Mi
+}
+
+step_collector() {
+  local budget="${DAILY_BUDGET_USD:?Set DAILY_BUDGET_USD, the daily cap in US dollars}"
+  local secrets=DATABASE_URL=database-url:latest
+  local engine variable name
+  for engine in $(engine_list); do
+    variable="$(key_variable "$engine")"
+    name="$(secret_name "$variable")"
+    has_value "$name" || die "$name has no value; run the secrets and accounts steps"
+    secrets="$secrets,$variable=$name:latest"
+  done
+
+  # `^|^` makes `|` the separator of --args, because --engines holds commas.
+  # A failed task is started once more; the collector carries on where it
+  # stopped and checks the budget before every call.
+  gcloud run jobs deploy tracker-collect \
+    --image="$IMAGE" \
+    --region="$REGION" \
+    --service-account="$(account collector)" \
+    --set-cloudsql-instances="$CONNECTION_NAME" \
+    --set-secrets="$secrets" \
+    --set-env-vars="ENGINE_MODE=live,DAILY_BUDGET_USD=$budget" \
+    --command=node \
+    --args="^|^packages/core/src/cli/collect.ts|--project|$PROJECT_SLUG|--trigger|schedule|--engines|$ENGINES|--samples|$SAMPLES" \
+    --tasks=1 \
+    --max-retries=1 \
+    --task-timeout=1h \
+    --cpu=1 \
+    --memory=512Mi
+  echo "Run it once by hand with: gcloud run jobs execute tracker-collect --region=$REGION --wait"
+}
+
+step_schedule() {
+  # The scheduler account may run this one job, and do nothing else.
+  gcloud run jobs add-iam-policy-binding tracker-collect \
+    --region="$REGION" \
+    --member="serviceAccount:$(account scheduler)" \
+    --role=roles/run.invoker >/dev/null
+
+  local verb=create
+  gcloud scheduler jobs describe tracker-collect-daily --location="$REGION" \
+    >/dev/null 2>&1 && verb=update
+  gcloud scheduler jobs "$verb" http tracker-collect-daily \
+    --location="$REGION" \
+    --schedule="$SCHEDULE" \
+    --time-zone=Etc/UTC \
+    --uri="https://run.googleapis.com/v2/projects/$PROJECT_ID/locations/$REGION/jobs/tracker-collect:run" \
+    --http-method=POST \
+    --oauth-service-account-email="$(account scheduler)"
+  echo "Pause it with: gcloud scheduler jobs pause tracker-collect-daily --location=$REGION"
+}
+
+# To query Cloud SQL from this machine, use the Cloud SQL Auth Proxy
+# (https://docs.cloud.google.com/sql/docs/postgres/sql-proxy). It signs in
+# with `gcloud auth application-default login`:
+#
+#   cloud-sql-proxy --port 5433 "$PROJECT_ID:$REGION:tracker-db"
+#   psql "host=127.0.0.1 port=5433 dbname=tracker user=tracker"
+#
+# psql asks for the password, which is in the database-url secret.
+
+case "${1:-}" in
+  apis | registry | database | secrets | accounts | image | migrate | seed | api | collector | schedule)
+    "step_$1"
+    ;;
+  *)
+    die "give one step: apis, registry, database, secrets, accounts, image, migrate, seed, api, collector, or schedule"
+    ;;
+esac

@@ -1,0 +1,18 @@
+# Keys and private files never enter the image.
+.env
+.env.*
+project-plan.md
+.claude/
+
+# Installed inside the image instead.
+node_modules/
+**/node_modules/
+
+# Not needed to run the app.
+.git/
+.github/
+.vscode/
+coverage/
+**/*.test.ts
+*.log
+.DS_Store

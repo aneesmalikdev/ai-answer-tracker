@@ -20,6 +20,7 @@ Run from the repository root. Needs Node.js 24 or newer (CI runs 26), pnpm 12, a
 ## Layout
 
 - `apps/api` and `apps/worker` are Fastify services. `apps/web` is a placeholder until the dashboard is scaffolded. Next.js then needs `transpilePackages: ['@tracker/core']` in its config and `allowImportingTsExtensions` in its `tsconfig.json`, because `@tracker/core` is TypeScript source.
+- `Dockerfile` builds one image for every workload. `infra/setup.sh <step>` holds every `gcloud` command; only Anees runs it.
 - `packages/db` holds the SQL migrations, the Drizzle schema, `createDb()`, and the test helper.
 - `packages/core/src/contracts` holds the shared types and zod schemas. `@tracker/core` exports exactly this folder.
 - `packages/core/src/<engines|collector|queue|parser>/index.ts` and `src/prices.ts` are already mapped to `@tracker/core/<name>`. Later steps create the files.

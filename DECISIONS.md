@@ -287,3 +287,31 @@ The 6 calls came to $0.70. A full day of 20 prompts × 3 samples would cost abou
 - **The cost is still estimated from the price table,** although Perplexity returns its own `usage.cost`. Storing the provider's figure would need a field the engine contract does not have.
 - **A status other than `completed`, or no answer text, is permanent.** An account out of credit gets HTTP 402, which is permanent like every status that is not 408, 409, 429, or 5xx.
 - **Not yet called live.** There is no Perplexity key yet. The first live run must confirm the response shape, the `search_web` key, and whether `url_citation` annotations appear.
+
+## Phase 1, step 10: the image and the GCP setup script (3 December 2026)
+
+Written and checked locally, not run on GCP. Every resource costs money, and Anees creates the project and runs each step himself.
+
+### The image (`Dockerfile`, `.dockerignore`)
+
+- **One image for every workload.** The API service, the collector job, and the migrate and seed jobs run the same image with a different command. Node.js runs the TypeScript sources, so there is nothing to build per app.
+- **`node:26-slim`, with pnpm 12.25.1 installed by npm.** pnpm's Docker guide uses pnpm's own base image, which brings its own Node.js; the official Node image keeps the Node.js version the same as `.nvmrc` and CI.
+- **`pnpm fetch --prod` from the lockfile, then `pnpm install --offline --prod`.** The dependency layer is rebuilt only when the lockfile changes. The runtime stage copies the app without pnpm or its store, and runs as the `node` user.
+- **`.dockerignore` keeps out `.env` files, `project-plan.md`, `.claude/`, and the tests.** Checked by listing a built image.
+- **Rejected: `pnpm deploy` per app.** It copies workspace packages into `node_modules`, and Node.js does not strip types from files under `node_modules`.
+- Checked locally: the image ran the migrations, the seed, a fake collector run (8 of 8 answers saved), and the API, against a throwaway database.
+
+### The setup script (`infra/setup.sh`)
+
+- **One named step per call (`infra/setup.sh database`), each safe to run again.** It creates what is missing and updates the rest. Rejected: one script that runs top to bottom, which repeats every "create" after a failure halfway and makes it easy to start the paid collector by accident.
+- **Region `europe-west3`** for everything, as planned. Cloud Scheduler is offered there.
+- **Cloud SQL: PostgreSQL 18, Enterprise edition, `db-f1-micro`, zonal, 10 GB SSD, daily backups, deletion protection.** Shared-core tiers exist only in the Enterprise edition; PostgreSQL 16 and later default to Enterprise Plus, so the edition is named. A public IP with no authorized networks, so only IAM-checked connections (the Cloud Run connector and the Auth Proxy) get in. The tier allows about 25 connections and each process's pool opens up to 10, so the API is capped at one instance.
+- **The connection string is one secret, `database-url`,** in the form `postgres://tracker:…@localhost/tracker?host=/cloudsql/<instance>`. pg reads the socket from `host=`; `localhost` is only there because `new URL()`, which the CLIs use to log where they connect, rejects an empty host. The password is random hex and is never printed.
+- **Migrations and the seed run as Cloud Run jobs from the same image, not through the Auth Proxy from a laptop as planned.** The job uses the same secret and connector as the app, so nothing on the laptop needs the password. The proxy is still documented for looking at the data with `psql`.
+- **Secrets are read as `latest` when an instance starts.** Google recommends pinning versions. Each job execution starts fresh, so it always gets the newest key; the API needs a new deploy after a rotation. Pinning was rejected as more steps for one person's project.
+- **Provider keys are typed into the terminal with `read -s` and passed to gcloud on stdin,** so they are not in the shell history or in a command line.
+- **Four service accounts with the fewest roles:** the API and the migrate jobs read `database-url` (and the API `admin-key`); the collector reads `database-url` and the provider keys in `ENGINES`; all three have Cloud SQL Client. The scheduler account has Cloud Run Invoker on the collector job only.
+- **The API is public with the invoker IAM check off (`--no-invoker-iam-check`),** which Google recommends over granting the invoker role to `allUsers`.
+- **The collector job: one task, one retry, a 1-hour timeout, `--trigger schedule`.** A retried task carries on where the first stopped, and the budget is checked before every call. `ENGINES` limits it to the providers that have keys.
+- **Cloud Scheduler calls the Cloud Run Admin API's `jobs/…:run`** at 06:00 UTC by default, with an OAuth token for the scheduler account.
+- **Not done:** a billing budget alert, which Anees sets in the console with his billing details; Cloud Logging severity for pino's numeric levels; deploying the worker and the dashboard, which come in later phases.
