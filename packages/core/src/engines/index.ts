@@ -1,3 +1,4 @@
+export { createAnthropicAdapter } from './anthropic.ts';
 export {
   API_KEY_VARIABLES,
   createAdapter,

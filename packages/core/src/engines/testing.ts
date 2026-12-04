@@ -24,10 +24,9 @@ export function cannedFetch(
       headers: Object.fromEntries(new Headers(init?.headers).entries()),
       body: JSON.parse(String(init?.body)),
     });
-    return new Response(
-      typeof body === 'string' ? body : JSON.stringify(body),
-      { status, headers },
-    );
+    return typeof body === 'string'
+      ? new Response(body, { status, headers })
+      : Response.json(body, { status, headers });
   };
   return { fetch, requests };
 }

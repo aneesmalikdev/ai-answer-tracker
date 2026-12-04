@@ -17,6 +17,7 @@
     "collect": "node --env-file-if-exists=../../.env src/cli/collect.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.16.0",
     "@google-cloud/tasks": "^7.3.1",
     "@tracker/db": "workspace:*",
     "drizzle-orm": "^0.45.4",

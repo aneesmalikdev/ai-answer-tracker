@@ -245,11 +245,23 @@ Added after Phase 0 so the API and the dashboard can be built at the same time. 
 
 OpenAI only, `gpt-6.2-sol`, 2 prompts × 3 samples, against the local database. All 6 calls succeeded on the first attempt, in 33 to 51 seconds each.
 
-| Per call | Average |
-|---|---|
-| Input tokens (most of it search content) | 35,300 |
-| Output tokens | 1,130 |
-| Billed searches | 3.5 |
-| Estimated cost | $0.117 |
+| Per call                                 | Average |
+| ---------------------------------------- | ------- |
+| Input tokens (most of it search content) | 35,300  |
+| Output tokens                            | 1,130   |
+| Billed searches                          | 3.5     |
+| Estimated cost                           | $0.117  |
 
 The 6 calls came to $0.70. A full day of 20 prompts × 3 samples would cost about $7 for OpenAI alone, above the $2 cap. Searches alone are about $0.035 a call, so a cheaper model still costs at least $2.10 a day at 60 calls. The schedule must not start until the sample count, the models, or the cap change.
+
+## Phase 1, step 7: the Anthropic adapter (3 December 2026)
+
+**This adapter uses Anthropic's SDK (`@anthropic-ai/sdk` 1.16.0), with `maxRetries: 0`.** Anthropic's API guide asks TypeScript projects to use the SDK rather than raw HTTP. The reason the other adapters avoid SDKs, retries the collector cannot see, goes away when its retries are off. Its typed errors carry the status, headers, and body, which go through the same `errorFromStatus` as the other providers.
+
+- **The tool is `web_search_20260318`,** the newest version in the documentation on the day. With it the model filters search results in code before reading them, which uses fewer input tokens; Anthropic does not charge for that code execution.
+- **`max_tokens` is 16,000.** The API requires a value; this leaves room for thinking and a long answer in one request that is not streamed.
+- **Server-side fallback is on (`fallbacks: "default"`),** as Anthropic's guide recommends for this model. If the model declines for policy reasons, the API answers with its default substitute, and `model` records which one answered, so the data stays honest. A buyer's question about software tools is unlikely to be declined.
+- **No effort or thinking setting is sent.** The plan is to ask each engine with its defaults, as a person using the API would.
+- **`pause_turn` is continued by sending the paused message back, at most twice.** The text, tokens, and searches of all parts are added up, and `raw` holds every part.
+- **Input tokens include cache reads and writes,** all priced at the base input rate. That errs high.
+- **A refusal (`stop_reason: "refusal"`) is permanent.**
