@@ -69,6 +69,13 @@ export async function createTestDatabase(): Promise<TestDatabase> {
       );
     },
     async drop() {
+      // pool.end() resolves before its connections have closed, so `with
+      // (force)` below can cut one off while it closes. PostgreSQL then sends
+      // it 57P01 (terminated by an administrator), which the pool would throw
+      // as an unhandled error. Only that error is expected here.
+      pool.on('error', (error: Error & { code?: string }) => {
+        if (error.code !== '57P01') throw error;
+      });
       await pool.end();
       await onServer(`drop database if exists ${name} with (force)`);
     },
