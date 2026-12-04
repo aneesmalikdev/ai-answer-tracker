@@ -7,9 +7,9 @@
 
 import Anthropic from '@anthropic-ai/sdk';
 import type {
-  BetaMessage,
-  BetaMessageParam,
-} from '@anthropic-ai/sdk/resources/beta/messages/messages';
+  Message,
+  MessageParam,
+} from '@anthropic-ai/sdk/resources/messages/messages';
 import {
   EngineError,
   type EngineAdapter,
@@ -67,24 +67,22 @@ export function createAnthropicAdapter(opts: {
   return {
     id: 'anthropic',
     async ask(prompt, { signal }): Promise<EngineAnswer> {
-      const messages: BetaMessageParam[] = [{ role: 'user', content: prompt }];
-      const replies: BetaMessage[] = [];
+      const messages: MessageParam[] = [{ role: 'user', content: prompt }];
+      const replies: Message[] = [];
       let requestId: string | undefined;
 
       try {
         for (let turn = 0; turn <= MAX_CONTINUATIONS; turn++) {
-          const { data, request_id } = await client.beta.messages
+          // No `fallbacks` parameter: Claude Haiku 5.5, the model this
+          // project uses, has no server-side fallback. A refusal is recorded
+          // as a failed answer.
+          const { data, request_id } = await client.messages
             .create(
               {
                 model: opts.model,
                 max_tokens: MAX_TOKENS,
                 messages,
                 tools: [{ type: 'web_search_20260318', name: 'web_search' }],
-                // When the model declines for policy reasons, the API retries
-                // on its default substitute model, and `model` says which one
-                // answered.
-                betas: ['server-side-fallback-2026-07-01'],
-                fallbacks: 'default',
               },
               { signal },
             )
@@ -131,7 +129,7 @@ export function createAnthropicAdapter(opts: {
 
       // Cache reads and writes are input too. Pricing them all at the base
       // input rate errs high, which is the safe side for the budget.
-      const sum = (pick: (reply: BetaMessage) => number | null | undefined) =>
+      const sum = (pick: (reply: Message) => number | null | undefined) =>
         replies.reduce((total, reply) => total + (pick(reply) ?? 0), 0);
 
       return {

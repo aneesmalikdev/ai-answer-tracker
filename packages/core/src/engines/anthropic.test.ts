@@ -82,15 +82,14 @@ describe('Anthropic adapter', () => {
     expect(request!.headers).toMatchObject({
       authorization: 'Bearer test-key',
       'anthropic-version': '2026-10-21',
-      'anthropic-beta': 'server-side-fallback-2026-07-01',
       'x-stainless-retry-count': '0',
     });
+    expect(request!.headers).not.toHaveProperty('anthropic-beta');
     expect(request!.body).toEqual({
       model: 'model-a',
       max_tokens: 16000,
       messages: [{ role: 'user', content: 'Which tool is best?' }],
       tools: [{ type: 'web_search_20260318', name: 'web_search' }],
-      fallbacks: 'default',
     });
   });
 

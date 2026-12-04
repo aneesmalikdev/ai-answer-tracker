@@ -39,7 +39,8 @@ REGION="${REGION:-europe-west3}"
 # The engines the collector job asks. Each needs its API key in Secret Manager.
 ENGINES="${ENGINES:-openai,anthropic,google,perplexity}"
 PROJECT_SLUG="${PROJECT_SLUG:-ai-search-visibility-tools}"
-SAMPLES="${SAMPLES:-3}"
+# Answers per prompt and engine in each run. The cost of a run grows in step.
+SAMPLES="${SAMPLES:-1}"
 # Every day at 06:00 UTC.
 SCHEDULE="${SCHEDULE:-0 6 * * *}"
 

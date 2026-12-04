@@ -79,7 +79,7 @@ describe('runCollector', () => {
     return {
       db: t.db,
       adapters,
-      estimateCost: () => 0,
+      estimateCost: async () => 0,
       logger: pino({ level: 'silent' }),
       settings: { ...DEFAULT_RUN_SETTINGS, pollMs: 20 },
       sleep: (ms) =>
@@ -203,7 +203,7 @@ describe('runCollector', () => {
       {},
       {
         adapters: new Map([['openai', createFakeAdapter('openai')]]),
-        estimateCost: () => 1,
+        estimateCost: async () => 1,
         settings: { ...DEFAULT_RUN_SETTINGS, concurrencyPerEngine: 1 },
       },
     );
@@ -230,7 +230,7 @@ describe('runCollector', () => {
   });
 
   it('makes no call when the day has already used its budget', async () => {
-    const d = deps({}, { estimateCost: () => 1 });
+    const d = deps({}, { estimateCost: async () => 1 });
     await runCollector(d, options({ slot: new Date('2026-12-04T08:00:00Z') }));
 
     const later = deps();

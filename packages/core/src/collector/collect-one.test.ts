@@ -62,7 +62,7 @@ describe('collectOne', () => {
           'ask' in adapter ? adapter : createFakeAdapter('openai', adapter),
         ],
       ]),
-      estimateCost: (_engine, usage) => usage.outputTokens / 1_000_000,
+      estimateCost: async (_engine, usage) => usage.outputTokens / 1_000_000,
       logger: pino({ level: 'silent' }),
       settings: DEFAULT_COLLECT_SETTINGS,
       sleep: async (ms) => {

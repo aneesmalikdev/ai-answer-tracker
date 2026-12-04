@@ -44,6 +44,46 @@ describe('estimateCostUsd', () => {
       ),
     ).toBe(0);
   });
+
+  it('uses the long-context prices only above the threshold', () => {
+    const long: Price = {
+      ...price,
+      longContext: {
+        aboveInputTokens: 100_000,
+        inputUsdPerMTok: 10,
+        outputUsdPerMTok: 50,
+      },
+    };
+    const usage = (inputTokens: number) => ({
+      inputTokens,
+      outputTokens: 1_000,
+    });
+
+    // 100,000 × $2/M + 1,000 × $10/M: at the threshold is not above it.
+    expect(estimateCostUsd(long, usage(100_000))).toBe(0.21);
+    // 100,001 × $10/M + 1,000 × $50/M: output moves to the higher price too.
+    expect(estimateCostUsd(long, usage(100_001))).toBe(1.05001);
+  });
+
+  describe('with free searches a month', () => {
+    const free: Price = { ...price, freeSearchesPerMonth: 5_000 };
+    const usage = { inputTokens: 0, outputTokens: 0, searchCalls: 3 };
+
+    it('charges nothing while the month has free searches left', () => {
+      expect(estimateCostUsd(free, usage, 0)).toBe(0);
+      expect(estimateCostUsd(free, usage, 4_997)).toBe(0);
+    });
+
+    it('charges the searches past the free ones', () => {
+      expect(estimateCostUsd(free, usage, 4_998)).toBe(0.01);
+      expect(estimateCostUsd(free, usage, 5_000)).toBe(0.03);
+      expect(estimateCostUsd(free, usage, 9_000)).toBe(0.03);
+    });
+
+    it('charges every search when the price has no free allowance', () => {
+      expect(estimateCostUsd(price, usage, 0)).toBe(0.03);
+    });
+  });
 });
 
 describe('findPrice', () => {

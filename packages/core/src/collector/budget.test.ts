@@ -2,7 +2,12 @@ import { responses } from '@tracker/db';
 import { createTestDatabase, type TestDatabase } from '@tracker/db/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { planRun } from './plan.ts';
-import { spentUsdSince, utcDayStart } from './budget.ts';
+import {
+  searchCallsSince,
+  spentUsdSince,
+  utcDayStart,
+  utcMonthStart,
+} from './budget.ts';
 import { insertProject } from './testing.ts';
 import { eq } from 'drizzle-orm';
 
@@ -14,6 +19,59 @@ describe('utcDayStart', () => {
     expect(utcDayStart(new Date('2026-12-05T00:00:00Z'))).toEqual(
       new Date('2026-12-05T00:00:00Z'),
     );
+  });
+});
+
+describe('utcMonthStart', () => {
+  it('is midnight UTC on the first day of the same UTC month', () => {
+    expect(utcMonthStart(new Date('2026-12-31T23:59:59.999Z'))).toEqual(
+      new Date('2026-12-01T00:00:00Z'),
+    );
+    expect(utcMonthStart(new Date('2027-01-01T00:00:00Z'))).toEqual(
+      new Date('2027-01-01T00:00:00Z'),
+    );
+  });
+});
+
+describe('searchCallsSince', () => {
+  let t: TestDatabase;
+  beforeAll(async () => {
+    t = await createTestDatabase();
+  });
+  afterAll(() => t.drop());
+
+  it('adds the searches of one engine in answers completed since the given time', async () => {
+    const engineIds = ['google', 'openai'] as const;
+    const { projectId } = await insertProject(t.db, {
+      promptCount: 1,
+      engineIds,
+    });
+    await planRun(t.db, {
+      projectId,
+      slot: new Date('2026-12-04T09:00:00Z'),
+      trigger: 'manual',
+      samplesPerPrompt: 3,
+      engineIds,
+    });
+    const rows = await t.db
+      .select({ id: responses.id, engineId: responses.engineId })
+      .from(responses)
+      .orderBy(responses.id);
+    const google = rows.filter((row) => row.engineId === 'google');
+    const openai = rows.filter((row) => row.engineId === 'openai');
+    const complete = (id: number, at: string, searchCalls: number) =>
+      t.db
+        .update(responses)
+        .set({ status: 'ok', completedAt: new Date(at), searchCalls })
+        .where(eq(responses.id, id));
+    await complete(google[0]!.id, '2026-11-30T23:59:59Z', 100);
+    await complete(google[1]!.id, '2026-12-01T00:00:00Z', 4);
+    await complete(google[2]!.id, '2026-12-03T12:00:00Z', 3);
+    await complete(openai[0]!.id, '2026-12-02T00:00:00Z', 50);
+
+    const december = new Date('2026-12-01T00:00:00Z');
+    expect(await searchCallsSince(t.db, 'google', december)).toBe(7);
+    expect(await searchCallsSince(t.db, 'anthropic', december)).toBe(0);
   });
 });
 

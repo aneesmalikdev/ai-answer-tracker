@@ -338,3 +338,33 @@ The two routes return exactly the bodies in `contracts/responses.ts`; the tests 
 - **The detail runs four queries:** the answer with its run, prompt, and engine, then its attempts, mentions, and citations in parallel. `mentions` and `citations` come from the parser's tables and stay empty until Phase 2; the adapter's own `responses.citations` and `raw` are not returned.
 - **The API now takes the database as an option (`buildApp({ db })`)** and closes the pool when it closes. It also closes on SIGTERM, which Cloud Run sends before stopping an instance, so requests in flight can finish.
 - **Not built: the routes for projects, brands, prompts, and runs.** They need request and response contracts, and the contracts do not change without Anees.
+
+## Phase 1, step 13: the cheapest models, one sample, and Gemini's free searches (3 December 2026)
+
+**The engines ask `gpt-6-luna`, `claude-haiku-5-5`, `gemini-3.1-flash-lite`, and `perplexity/sonar`:** each provider's cheapest model that searches the web, by its pricing page on the day. At one sample of 20 prompts the estimate is about $2.18 a day: $0.78 each for OpenAI and Anthropic, $0.21 for Gemini, $0.41 for Perplexity. The token and search counts behind it are from the first paid run on `gpt-6.2-sol`; the first live run of these models replaces them.
+
+- **Rejected for Gemini:** Gemini 4 Argon, at $4 / $20 per million tokens the most expensive Gemini model, and routed to Gemini 4 Carbon from 15 December 2026. Gemini 2.5 Flash-Lite, the only model whose free tier can search, because Google now limits the 2.5 models to users who have used them before. Gemini 3.1 Flash-Lite is stable, with no shutdown before 7 May 2027.
+- **Gemini needs a project with billing on.** The 5,000 free searches a month exist only on the paid tier. The Google Cloud free trial's credit does not pay for the Gemini API, and a free-trial billing account stays on the free tier, where Gemini 3 models cannot search.
+- **Rejected for Perplexity:** the cheaper models Perplexity resells, such as GPT-6 Luna, because their answers come from another company's model. Search stays `web`; `fast` is $1.00 per 1,000 instead of $2.50, and the docs do not compare their quality.
+- **One sample per prompt by default,** in `pnpm collect` and in `infra/setup.sh`. `DAILY_BUDGET_USD` goes to $2.50 until the real numbers are in.
+- **Gemini's 5,000 free searches a month count in the cost.** Before pricing a Gemini answer, the collector adds up the engine's searches since the start of the UTC month; only searches past 5,000 cost $14 per 1,000. Without this the estimate would charge about $1.19 a day for Gemini instead of $0.21, and the budget would stop each run early. It assumes the tracker is the only user of that billing account. Two answers finishing together can count the same free searches, so near the end of the allowance it can be a few searches low.
+- **A price can change above a prompt length (`longContext`).** Haiku 5.5 costs $0.50 / $2.50, five times its normal price, for a request whose prompt is over 100,000 tokens; GPT-6 Luna costs $0.20 / $0.75 over 272K. A continued Anthropic turn is several requests whose tokens the adapter adds up, so the higher price can apply to an answer whose requests were each under the line. That errs high.
+- **The Anthropic adapter no longer sends `fallbacks`,** reversing step 7. Haiku 5.5 has no server-side fallback: with `"default"` a declined request stays declined. Without the beta header, it uses the standard `client.messages` call. A refusal is a failed answer.
+- **No `batch` flag.** Batch would save little: OpenAI and Anthropic do not discount the $10 per 1,000 search fee, which is most of each answer, and Perplexity does not discount Sonar. Adding the flag later is one migration.
+- **The price table lists only the four models in use.** Earlier answers keep the cost stored when they were collected.
+
+### The first run of the four models, 3 December 2026
+
+One prompt ("What are the best AI search visibility tools right now?"), one sample, every engine, against the local database. The run's budget was $0.20 above the day's earlier spend. All 4 calls succeeded on the first attempt and cost $0.067 together.
+
+| Engine and model               | Input tokens | Output tokens | Searches | Cost    | Time |
+| ------------------------------ | ------------ | ------------- | -------- | ------- | ---- |
+| OpenAI `gpt-6-luna`            | 44,205       | 1,595         | 3        | $0.0352 | 30 s |
+| Anthropic `claude-haiku-5-5`   | 36,846       | 2,351         | 2        | $0.0249 | 12 s |
+| Google `gemini-3.1-flash-lite` | 12           | 900           | 4, free  | $0.0014 | 6 s  |
+| Perplexity `perplexity/sonar`  | 6,650        | 551           | 1        | $0.0055 | 8 s  |
+
+- **Haiku 5.5 accepts `web_search_20260318`.** The docs list no models per tool version, so this was open.
+- **Gemini reports no tool-use prompt tokens,** so its search results are not billed as input, and a Gemini answer costs about a seventh of the step's estimate. Its 4 searches were inside the free allowance.
+- **Perplexity's `search_web` key is as its docs show,** and its own `usage.cost` ($0.00555) matches the estimate ($0.00554). The answer had no `url_citation` annotations, so its citations are all 15 search results.
+- **At this rate a day of 20 prompts costs about $1.34,** under the $2.50 cap. One prompt is a small sample.

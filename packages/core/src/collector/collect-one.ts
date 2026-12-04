@@ -48,11 +48,14 @@ export interface CollectDeps {
   db: Database;
   /** The adapter of each engine this collector may call. */
   adapters: ReadonlyMap<EngineId, EngineAdapter>;
-  /** The estimated cost of one answer in US dollars, or null when it is not known. */
+  /**
+   * The estimated cost of one answer in US dollars, or null when it is not
+   * known. Async, because a free search allowance needs the month's count.
+   */
   estimateCost: (
     engine: { id: EngineId; model: string },
     usage: EngineUsage,
-  ) => number | null;
+  ) => Promise<number | null>;
   logger: Logger;
   settings: CollectSettings;
   /** Replaced in tests, so retries do not really wait. */
@@ -236,7 +239,7 @@ export async function collectOne(
     }
 
     const latencyMs = Math.round(performance.now() - start);
-    const costUsd = deps.estimateCost(
+    const costUsd = await deps.estimateCost(
       { id: engineId, model: work.model },
       answer.usage,
     );

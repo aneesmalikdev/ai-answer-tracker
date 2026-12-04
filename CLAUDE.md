@@ -54,6 +54,7 @@ Anees must be able to explain and defend every line of this project. So the work
 1. Read `project-plan.md` before the first step. It is the build plan, a local file that is not committed. Do only the step you are given, then stop.
 2. Before writing code, show the approach, the alternatives you rejected, and why. Wait for the go-ahead.
 3. Work directly on `main`. Do not commit or push: leave the changes uncommitted so Anees can read the diff. Keep a change small enough to read in about 30 minutes, and pause partway for review if a step is larger.
+   When several steps are built before he reviews them, save each one as a tree without committing (`GIT_INDEX_FILE=<tmp> git add -A && git write-tree`) and list the hashes. Before walking him through step N, run `git read-tree <tree of step N>`, so Source Control's "Staged Changes" shows that step alone. He commits it; then stage the next.
 4. Say when `pnpm lint`, `pnpm typecheck`, and `pnpm test` pass.
 5. After Anees approves, suggest one commit with a message that names the step. He commits and pushes. Then watch the CI run and fix it if it fails.
 6. Draft the step's entry in `DECISIONS.md`: chosen, rejected, and why. Anees rewrites it in his own words.

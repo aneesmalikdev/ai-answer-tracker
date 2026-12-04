@@ -4,7 +4,7 @@
 // Options:
 //   --project <slug>     the project to collect (required)
 //   --trigger <kind>     manual (default) or schedule
-//   --samples <n>        samples per prompt and engine, 3 by default
+//   --samples <n>        samples per prompt and engine, 1 by default
 //   --engines <ids>      a comma-separated subset of the enabled engines
 //   --prompts <n>        only the first n active prompts, for a trial run
 //
@@ -21,6 +21,7 @@ import { eq } from 'drizzle-orm';
 import { pino } from 'pino';
 import * as z from 'zod';
 import { EngineIdSchema, type EngineId } from '../contracts/engine.ts';
+import { searchCallsSince, utcMonthStart } from '../collector/budget.ts';
 import { DEFAULT_RUN_SETTINGS, runCollector } from '../collector/run.ts';
 import { slotOf } from '../collector/plan.ts';
 import { createAdapter } from '../engines/create.ts';
@@ -34,7 +35,7 @@ const unsetIfEmpty = <T extends z.ZodType>(schema: T) =>
 const ArgsSchema = z.object({
   project: z.string().min(1, 'Give the project: --project <slug>'),
   trigger: z.enum(RUN_TRIGGERS).default('manual'),
-  samples: z.coerce.number().int().min(1).max(10).default(3),
+  samples: z.coerce.number().int().min(1).max(10).default(1),
   engines: z
     .string()
     .optional()
@@ -134,16 +135,23 @@ async function main(): Promise<void> {
       ]),
     );
 
+    // Two answers finishing together can both count the same free searches,
+    // so near the end of a month's free allowance the estimate can be a few
+    // searches low.
     const estimateCost =
       env.ENGINE_MODE === 'live'
-        ? (
+        ? async (
             engine: { id: EngineId; model: string },
             usage: Parameters<typeof estimateCostUsd>[1],
           ) => {
             const price = findPrice(engine.id, engine.model);
-            return price ? estimateCostUsd(price, usage) : null;
+            if (!price) return null;
+            const searchesThisMonth = price.freeSearchesPerMonth
+              ? await searchCallsSince(db, engine.id, utcMonthStart(new Date()))
+              : 0;
+            return estimateCostUsd(price, usage, searchesThisMonth);
           }
-        : () => 0;
+        : async () => 0;
 
     logger.info(
       {

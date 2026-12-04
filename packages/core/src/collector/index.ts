@@ -1,4 +1,9 @@
-export { spentUsdSince, utcDayStart } from './budget.ts';
+export {
+  searchCallsSince,
+  spentUsdSince,
+  utcDayStart,
+  utcMonthStart,
+} from './budget.ts';
 export {
   classifyError,
   collectOne,
