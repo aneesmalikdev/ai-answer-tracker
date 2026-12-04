@@ -9,6 +9,7 @@
     "typecheck": "tsc"
   },
   "dependencies": {
+    "@fastify/rate-limit": "^11.3.0",
     "@tracker/core": "workspace:*",
     "@tracker/db": "workspace:*",
     "fastify": "^5.12.8",
