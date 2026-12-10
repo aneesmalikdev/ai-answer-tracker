@@ -13,7 +13,8 @@
     "test": "vitest run",
     "db:migrate": "pnpm --filter @tracker/db migrate",
     "seed": "pnpm --filter @tracker/core seed",
-    "collect": "pnpm --filter @tracker/core collect"
+    "collect": "pnpm --filter @tracker/core collect",
+    "parse:backfill": "pnpm --filter @tracker/core parse:backfill"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

@@ -10,6 +10,7 @@ Run from the repository root. Needs Node.js 24 or newer (CI runs 26), pnpm 12, a
 - `docker compose up -d` starts PostgreSQL 18 on localhost:5432.
 - `pnpm db:migrate` applies `packages/db/migrations/*.sql`.
 - `pnpm seed` loads `seed/*.json`. `pnpm collect --project ai-search-visibility-tools` runs the collector once; it uses the fake engine unless `ENGINE_MODE=live`.
+- `pnpm parse:backfill` enqueues a parse task for every answer the current parser has not parsed. It needs `WORKER_URL` and a running worker.
 - `pnpm test` runs every test. PostgreSQL must be running.
 - `pnpm test --project @tracker/db` runs one package: `@tracker/api`, `@tracker/worker`, `@tracker/core`, `@tracker/db`, or `@tracker/web`.
 - `pnpm test packages/db/src/migrate.test.ts` runs one file.
@@ -23,7 +24,7 @@ Run from the repository root. Needs Node.js 24 or newer (CI runs 26), pnpm 12, a
 - `Dockerfile` builds one image for every workload. `infra/setup.sh <step>` holds every `gcloud` command; only Anees runs it.
 - `packages/db` holds the SQL migrations, the Drizzle schema, `createDb()`, and the test helper.
 - `packages/core/src/contracts` holds the shared types and zod schemas. `@tracker/core` exports exactly this folder.
-- `packages/core/src/<engines|collector|queue|parser>/index.ts` and `src/prices.ts` are already mapped to `@tracker/core/<name>`. Later steps create the files.
+- `packages/core/src/<engines|collector|queue|parser>/index.ts` and `src/prices.ts` are mapped to `@tracker/core/<name>`.
 
 ## Code rules
 
@@ -47,15 +48,12 @@ Node.js runs the `.ts` files as they are. There is no build step and no `dist`.
 - Check current documentation; do not recall it. This covers model ids, API shapes, prices, CLI flags, and library versions.
 - Stay in the scope of the step you are given, and meet its "done when" list before starting anything else.
 
-## One step at a time, on main
+## How the work goes
 
-Anees must be able to explain and defend every line of this project. So the work goes one step at a time, and he reviews each step before the next one starts.
+Anees reads the code after the build is finished, so the work does not stop for a review between steps.
 
-1. Read `project-plan.md` before the first step. It is the build plan, a local file that is not committed. Do only the step you are given, then stop.
-2. Before writing code, show the approach, the alternatives you rejected, and why. Wait for the go-ahead.
-3. Work directly on `main`. Do not commit or push: leave the changes uncommitted so Anees can read the diff. Keep a change small enough to read in about 30 minutes, and pause partway for review if a step is larger.
-   When several steps are built before he reviews them, save each one as a tree without committing (`GIT_INDEX_FILE=<tmp> git add -A && git write-tree`) and list the hashes. Before walking him through step N, run `git read-tree <tree of step N>`, so Source Control's "Staged Changes" shows that step alone. He commits it; then stage the next.
-4. Say when `pnpm lint`, `pnpm typecheck`, and `pnpm test` pass.
-5. After Anees approves, suggest one commit with a message that names the step. He commits and pushes. Then watch the CI run and fix it if it fails.
-6. Draft the step's entry in `DECISIONS.md`: chosen, rejected, and why. Anees rewrites it in his own words.
-7. Walk Anees through the diff. Then ask three questions a senior engineer would ask about the step, one at a time, and correct his answers.
+1. Read `project-plan.md` before the first step. It is the build plan, a local file that is not committed.
+2. Work directly on `main`. Do not commit or push: Anees does. Stage the finished step and suggest one commit with a message that names it.
+3. Say when `pnpm lint`, `pnpm typecheck`, and `pnpm test` pass.
+4. After a push, watch the CI run and fix it if it fails.
+5. Draft the step's entry in `DECISIONS.md`: chosen, rejected, and why. Anees rewrites it in his own words.

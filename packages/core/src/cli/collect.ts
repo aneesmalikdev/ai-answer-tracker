@@ -14,6 +14,7 @@
 //   COLLECTOR_CONCURRENCY_PER_ENGINE  calls in flight per engine, 2 by default
 //   FAKE_ENGINE_DELAY_MS              how long each fake answer takes
 //   FAKE_ENGINE_FAILURE_RATE          the share of fake calls that fail, 0 to 1
+//   WORKER_URL, TASKS_*               where parse tasks go; see queue/from-env.ts
 
 import { parseArgs } from 'node:util';
 import { brands, createDb, engines, projects, RUN_TRIGGERS } from '@tracker/db';
@@ -26,6 +27,7 @@ import { DEFAULT_RUN_SETTINGS, runCollector } from '../collector/run.ts';
 import { slotOf } from '../collector/plan.ts';
 import { createAdapter } from '../engines/create.ts';
 import { failRandomly } from '../engines/fake.ts';
+import { queueFromEnv } from '../queue/from-env.ts';
 import { estimateCostUsd, findPrice } from '../prices.ts';
 
 /** `.env.example` lists every variable with an empty value: empty means unset. */
@@ -168,6 +170,9 @@ async function main(): Promise<void> {
         adapters,
         estimateCost,
         logger,
+        // Each saved answer becomes a parse task. With no queue configured,
+        // the worker's sweeper finds the answers later.
+        queue: await queueFromEnv(process.env),
         settings: {
           ...DEFAULT_RUN_SETTINGS,
           concurrencyPerEngine: env.COLLECTOR_CONCURRENCY_PER_ENGINE,

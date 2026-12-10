@@ -14,6 +14,8 @@ import {
 } from '@tracker/db';
 import { eq, sql } from 'drizzle-orm';
 import type { Logger } from 'pino';
+import type { TaskQueue } from '../contracts/queue.ts';
+import { enqueueParse } from '../queue/parse-task.ts';
 import {
   EngineError,
   EngineIdSchema,
@@ -58,6 +60,11 @@ export interface CollectDeps {
   ) => Promise<number | null>;
   logger: Logger;
   settings: CollectSettings;
+  /**
+   * Where a saved answer's parse task goes. Without a queue the answer keeps
+   * `parse_status = 'none'` and waits for the worker's sweeper.
+   */
+  queue?: TaskQueue;
   /** Replaced in tests, so retries do not really wait. */
   sleep?: (ms: number) => Promise<void>;
   random?: () => number;
@@ -272,11 +279,23 @@ export async function collectOne(
           errorCode: null,
           errorMessage: null,
           completedAt: sql`now()`,
+          // Set with the answer, so an answer is never saved without it.
+          ...(deps.queue ? { parseStatus: 'queued' as const } : {}),
         })
         .where(eq(responses.id, responseId));
     });
-
     log.info({ attemptNo, latencyMs, costUsd }, 'answer saved');
+
+    // After the commit: a task must not point at an answer that is not there
+    // yet. If this fails the answer is still saved, and the sweeper enqueues
+    // it later.
+    if (deps.queue) {
+      try {
+        await enqueueParse(deps.queue, responseId);
+      } catch (error) {
+        log.warn({ err: error }, 'parse task not enqueued; the sweeper will');
+      }
+    }
     return 'ok';
   }
 }

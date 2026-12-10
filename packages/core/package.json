@@ -14,7 +14,8 @@
   "scripts": {
     "typecheck": "tsc",
     "seed": "node --env-file-if-exists=../../.env src/cli/seed.ts",
-    "collect": "node --env-file-if-exists=../../.env src/cli/collect.ts"
+    "collect": "node --env-file-if-exists=../../.env src/cli/collect.ts",
+    "parse:backfill": "node --env-file-if-exists=../../.env src/cli/parse-backfill.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.16.0",
@@ -22,6 +23,7 @@
     "@tracker/db": "workspace:*",
     "drizzle-orm": "^0.45.4",
     "pino": "^10.4.0",
+    "tldts": "^7.6.6",
     "zod": "^4.6.7"
   }
 }

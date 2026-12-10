@@ -382,3 +382,54 @@ One prompt ("What are the best AI search visibility tools right now?"), one samp
 - **No route starts a run.** The plan had `POST /projects/:id/runs`. Starting a run spends money, and the API would need permission to run the collector job, which the setup keeps from the public service. `pnpm collect` and `gcloud run jobs execute` start one instead. Rejected: the API running the collector itself, which would give it the provider keys, while Cloud Run throttles a service's CPU once it has answered; and the API only planning the run for the next scheduled job, which runs once a day.
 - **The tests check at compile time that each contract row equals its `@tracker/db` row,** apart from times sent as text, and that the run statuses and triggers equal the database's lists.
 - **Open:** `seed.ts` keeps its own copy of the slug and domain checks. It can import `SlugSchema` and `DomainSchema` from here when the routes are built.
+
+## Phase 1, step 15: the first deploy and the 6-hour schedule (10 December 2026)
+
+Anees ran the eleven steps of `infra/setup.sh` in order. No step needed a change to the script.
+
+- **The collector runs every 6 hours (`0 */6 * * *`, UTC), not once a day.** Collection started six days later than planned, and four runs a day give four answers per prompt and engine each day. The script's default schedule now says so.
+- **`DAILY_BUDGET_USD` is 10 on the deployed job.** The cap is per UTC day, so the old 2.5 would have cut the day's second run short. Rejected for now: a cap per run, which needs a new setting; a run costs well under 2.5, and the day's total is still bounded.
+- **Gemini's 5,000 free searches a month do not cover four runs a day.** At about 80 searches a run they last about 16 days of a month. The estimate counts the month's searches, so the budget sees the cost when it starts.
+- **Reviews moved to after the build.** `CLAUDE.md` no longer asks for a go-ahead before code, a walkthrough, or questions after each step.
+
+### The first run on GCP, 10 December 2026, slot 10:00 UTC
+
+Started by hand, 20 prompts × 4 engines × 1 sample, finished in under 3 minutes.
+
+| Engine     | Answers  | Attempts | Searches | Median time | Estimated cost |
+| ---------- | -------- | -------- | -------- | ----------- | -------------- |
+| OpenAI     | 20 of 20 | 20       | 53       | 15.3 s      | $0.598         |
+| Anthropic  | 20 of 20 | 20       | 39       | 12.8 s      | $0.471         |
+| Perplexity | 20 of 20 | 27       | 20       | 4.2 s       | $0.101         |
+| Gemini     | 0 of 20  | 60       | 0        |             | $0             |
+
+- **Every Gemini call failed with HTTP 429 `RESOURCE_EXHAUSTED`** ("You exceeded your current quota, please check your plan and billing details"), three attempts each. The key in Secret Manager has no usable quota; the code is not at fault. Open until the key's billing is fixed.
+- **Perplexity needed 7 retries for its 20 answers,** the first retries from real provider errors.
+- **The three working engines cost $1.17 for the run,** so four runs a day come to about $4.70 before Gemini.
+
+## Phase 2: the parser, the parse queue, and the worker (10 December 2026)
+
+Built in one step. The GCP part is written and not yet run.
+
+### The parser (`packages/core/src/parser/parse.ts`)
+
+- **A pure function over text normalised to NFKC.** A name or alias matches as a whole word (no letter or digit on either side), in any capitals unless the brand is `caseSensitive`. Overlapping matches of one brand count once.
+- **A match inside a URL is not a mention, and neither is a markdown link whose text is only a domain.** OpenAI marks its sources inside the answer as `([example.com](https://…))`; counting those would have named Semrush in most OpenAI answers that only cite its blog. A bare domain in a sentence still counts, because several products are written that way ("Otterly.AI").
+- **The snippet is the sentence or the line around the first match,** cut to about 300 characters with the name kept in view.
+- **Registrable domains come from the `tldts` package,** which carries the public suffix list. Rejected: taking the last two labels, which is wrong for `example.co.uk`.
+- **For Gemini's redirect links the domain is read from the title,** as step 8 left it.
+- **Known limit:** a case-sensitive brand that is also a word, such as "Searchable", still matches the word at the start of a sentence.
+- Checked on the 60 answers of the first GCP run: 56 name at least one tracked brand, 4.5 on average.
+
+### The queue and the worker
+
+- **`collectOne` sets `parse_status = 'queued'` in the transaction that saves the answer, and enqueues after the commit.** A failed enqueue is logged and the answer stays saved.
+- **The sweeper (`POST /tasks/sweep`, every 10 minutes) enqueues every `ok` answer that is `none` or `queued` and was saved more than 10 minutes ago.** There is no "queued at" column, so the answer's `completed_at` stands in for it. Enqueueing an answer whose task exists is harmless: the dedupe key `parse-<id>-v<version>` is the Cloud Tasks task name.
+- **The answers collected before the worker existed need no backfill command on GCP:** they are `none` and old, so the first sweep enqueues them. `pnpm parse:backfill` is for a new `PARSER_VERSION`; it also takes failed answers.
+- **`parseResponse` locks the answer's row, then replaces its mentions and citations in one transaction.** Two deliveries of one task run one after the other, and the second finds the answer parsed.
+- **An answer parsed by an older version stays `parsed` while it waits to be parsed again,** so its mentions stay in the metrics meanwhile.
+- **The worker answers 500 to have a task delivered again. On the last delivery it marks the answer `failed` and answers 200.** It reads the delivery count from Cloud Tasks' `X-CloudTasks-TaskRetryCount` header and is told the queue's limit in `PARSE_MAX_ATTEMPTS`. A body that is not a parse task is a 400.
+- **`LocalQueue` delivers in-process with the same header and retries,** so the tests run the worker's real routes with no emulator.
+- **The Cloud Tasks client is imported only when `TASKS_LOCATION` is set,** because it is large and tests never need it.
+- **The worker is a private Cloud Run service.** Cloud Tasks and the sweeper's scheduler job sign in as one account, `tracker-tasks`, the only one with the invoker role. The collector and the worker may add tasks to the queue and may act as that account, and nothing else.
+- **Queue: 5 attempts, 10 seconds to 5 minutes between them, 5 at once.** The worker runs one instance with 5 requests at once, which also keeps its database connections few on the smallest Cloud SQL tier.

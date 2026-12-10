@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Sets up the tracker on Google Cloud for Phase 1: Cloud SQL, Secret Manager,
-# the API as a Cloud Run service, the collector as a Cloud Run job, and Cloud
-# Scheduler to start the collector once a day.
+# Sets up the tracker on Google Cloud: Cloud SQL, Secret Manager, the API as a
+# public Cloud Run service, the collector as a Cloud Run job that Cloud
+# Scheduler starts every 6 hours, and the parsing pipeline: a Cloud Tasks
+# queue, the worker as a private Cloud Run service, and a sweeper.
 #
 # Most steps create resources that cost money. Run them one at a time, in this
 # order, from a clean checkout of the commit to deploy:
@@ -16,11 +17,15 @@
 #   infra/setup.sh migrate     # applies the SQL migrations, as a Cloud Run job
 #   infra/setup.sh seed        # loads seed/*.json, as a Cloud Run job
 #   infra/setup.sh api         # deploys the public API
+#   infra/setup.sh queue       # the Cloud Tasks queue for parse tasks
+#   infra/setup.sh worker      # deploys the private worker that parses answers
 #   infra/setup.sh collector   # deploys the collector job (live: it spends money)
-#   infra/setup.sh schedule    # starts the collector every day at $SCHEDULE
+#   infra/setup.sh schedule    # starts the collector at $SCHEDULE
 #
 # Every step can run again: it creates what is missing and updates the rest.
-# To deploy a new commit: image, migrate, api, collector.
+#   infra/setup.sh sweeper     # calls the worker's sweep every 10 minutes
+#
+# To deploy a new commit: image, migrate, api, worker, collector.
 #
 # Needs gcloud, logged in as a project owner, and Docker.
 #
@@ -41,11 +46,17 @@ ENGINES="${ENGINES:-openai,anthropic,google,perplexity}"
 PROJECT_SLUG="${PROJECT_SLUG:-ai-search-visibility-tools}"
 # Answers per prompt and engine in each run. The cost of a run grows in step.
 SAMPLES="${SAMPLES:-1}"
-# Every day at 06:00 UTC.
-SCHEDULE="${SCHEDULE:-0 6 * * *}"
+# Every 6 hours, on the hour, in UTC. DAILY_BUDGET_USD caps the day's runs
+# together, not each run.
+SCHEDULE="${SCHEDULE:-0 */6 * * *}"
 
 # gcloud reads the project from this variable, so no command needs --project.
 export CLOUDSDK_CORE_PROJECT="$PROJECT_ID"
+
+# The parse queue's limits. The worker gets PARSE_MAX_ATTEMPTS, so it knows a
+# task's last delivery.
+PARSE_QUEUE=parse
+PARSE_MAX_ATTEMPTS=5
 
 INSTANCE=tracker-db
 CONNECTION_NAME="$PROJECT_ID:$REGION:$INSTANCE"
@@ -57,7 +68,9 @@ die() {
   exit 1
 }
 
-# The service account of one workload: api, collector, migrate, or scheduler.
+# The service account of one workload: api, collector, migrate, scheduler,
+# worker, or tasks. `tasks` is who Cloud Tasks and the sweeper sign in as when
+# they call the worker.
 account() {
   echo "tracker-$1@$PROJECT_ID.iam.gserviceaccount.com"
 }
@@ -105,12 +118,24 @@ grant_secret() {
     --role=roles/secretmanager.secretAccessor >/dev/null
 }
 
+# The worker's URL, or nothing when it is not deployed yet.
+worker_url() {
+  gcloud run services describe tracker-worker --region="$REGION" \
+    --format='value(status.url)' 2>/dev/null || true
+}
+
+# The settings a process needs to enqueue through Cloud Tasks.
+queue_env() {
+  echo "TASKS_LOCATION=$REGION,TASKS_PROJECT=$PROJECT_ID,TASKS_INVOKER=$(account tasks),WORKER_URL=$1"
+}
+
 step_apis() {
   gcloud services enable \
     run.googleapis.com \
     sqladmin.googleapis.com \
     secretmanager.googleapis.com \
     cloudscheduler.googleapis.com \
+    cloudtasks.googleapis.com \
     artifactregistry.googleapis.com \
     iam.googleapis.com
 }
@@ -189,7 +214,7 @@ step_secrets() {
 
 step_accounts() {
   local workload
-  for workload in api collector migrate scheduler; do
+  for workload in api collector migrate scheduler worker tasks; do
     gcloud iam service-accounts describe "$(account "$workload")" \
       >/dev/null 2>&1 ||
       gcloud iam service-accounts create "tracker-$workload" \
@@ -198,7 +223,7 @@ step_accounts() {
 
   # Connecting to Cloud SQL. The role is granted on the project; this
   # project has only the one instance.
-  for workload in api collector migrate; do
+  for workload in api collector migrate worker; do
     gcloud projects add-iam-policy-binding "$PROJECT_ID" \
       --member="serviceAccount:$(account "$workload")" \
       --role=roles/cloudsql.client \
@@ -212,8 +237,16 @@ step_accounts() {
     grant_secret "$(secret_name "$(key_variable "$engine")")" \
       "$(account collector)"
   done
+  # The collector and the worker create tasks that sign in as the tasks
+  # account, which needs this role on that account.
+  for workload in collector worker; do
+    gcloud iam service-accounts add-iam-policy-binding "$(account tasks)" \
+      --member="serviceAccount:$(account "$workload")" \
+      --role=roles/iam.serviceAccountUser >/dev/null
+  done
   # The scheduler account gets one role, on the collector job itself, in
-  # step_schedule, because the job must exist first.
+  # step_schedule, because the job must exist first. The same goes for the
+  # tasks account and the worker, in step_worker.
 }
 
 step_image() {
@@ -270,6 +303,61 @@ step_api() {
     --memory=512Mi
 }
 
+step_queue() {
+  # 5 deliveries per task, waiting 10 seconds to 5 minutes between them, and
+  # at most 5 tasks at the worker at once.
+  local verb=create
+  gcloud tasks queues describe "$PARSE_QUEUE" --location="$REGION" \
+    >/dev/null 2>&1 && verb=update
+  gcloud tasks queues "$verb" "$PARSE_QUEUE" \
+    --location="$REGION" \
+    --max-attempts="$PARSE_MAX_ATTEMPTS" \
+    --min-backoff=10s \
+    --max-backoff=300s \
+    --max-concurrent-dispatches=5
+
+  # Only the collector and the worker's sweeper may add tasks.
+  local workload
+  for workload in collector worker; do
+    gcloud tasks queues add-iam-policy-binding "$PARSE_QUEUE" \
+      --location="$REGION" \
+      --member="serviceAccount:$(account "$workload")" \
+      --role=roles/cloudtasks.enqueuer >/dev/null
+  done
+}
+
+step_worker() {
+  # Private: a request needs an identity token of an account with the invoker
+  # role, and only the tasks account has it. One instance and 5 requests at
+  # once, the queue's own limit, which also keeps the worker to a few database
+  # connections.
+  gcloud run deploy tracker-worker \
+    --image="$IMAGE" \
+    --region="$REGION" \
+    --service-account="$(account worker)" \
+    --add-cloudsql-instances="$CONNECTION_NAME" \
+    --set-secrets=DATABASE_URL=database-url:latest \
+    --command=node \
+    --args=apps/worker/src/main.ts \
+    --no-allow-unauthenticated \
+    --min-instances=0 \
+    --max-instances=1 \
+    --concurrency=5 \
+    --cpu=1 \
+    --memory=512Mi
+
+  gcloud run services add-iam-policy-binding tracker-worker \
+    --region="$REGION" \
+    --member="serviceAccount:$(account tasks)" \
+    --role=roles/run.invoker >/dev/null
+
+  # The sweeper enqueues tasks that come back to this service, so it needs
+  # its own URL, which exists only after the first deploy.
+  gcloud run services update tracker-worker \
+    --region="$REGION" \
+    --update-env-vars="PARSE_MAX_ATTEMPTS=$PARSE_MAX_ATTEMPTS,$(queue_env "$(worker_url)")"
+}
+
 step_collector() {
   local budget="${DAILY_BUDGET_USD:?Set DAILY_BUDGET_USD, the daily cap in US dollars}"
   local secrets=DATABASE_URL=database-url:latest
@@ -281,6 +369,17 @@ step_collector() {
     secrets="$secrets,$variable=$name:latest"
   done
 
+  # With the worker deployed, each saved answer becomes a parse task. Without
+  # it, answers wait unparsed.
+  local env_vars="ENGINE_MODE=live,DAILY_BUDGET_USD=$budget"
+  local worker
+  worker="$(worker_url)"
+  if [[ -n "$worker" ]]; then
+    env_vars="$env_vars,$(queue_env "$worker")"
+  else
+    echo "The worker is not deployed: answers will not be parsed."
+  fi
+
   # `^|^` makes `|` the separator of --args, because --engines holds commas.
   # A failed task is started once more; the collector carries on where it
   # stopped and checks the budget before every call.
@@ -290,7 +389,7 @@ step_collector() {
     --service-account="$(account collector)" \
     --set-cloudsql-instances="$CONNECTION_NAME" \
     --set-secrets="$secrets" \
-    --set-env-vars="ENGINE_MODE=live,DAILY_BUDGET_USD=$budget" \
+    --set-env-vars="$env_vars" \
     --command=node \
     --args="^|^packages/core/src/cli/collect.ts|--project|$PROJECT_SLUG|--trigger|schedule|--engines|$ENGINES|--samples|$SAMPLES" \
     --tasks=1 \
@@ -321,6 +420,26 @@ step_schedule() {
   echo "Pause it with: gcloud scheduler jobs pause tracker-collect-daily --location=$REGION"
 }
 
+step_sweeper() {
+  # Every 10 minutes the worker enqueues answers whose parse task was never
+  # created. The call signs in as the tasks account, like a task.
+  local worker
+  worker="$(worker_url)"
+  [[ -n "$worker" ]] || die "deploy the worker first"
+
+  local verb=create
+  gcloud scheduler jobs describe tracker-sweep --location="$REGION" \
+    >/dev/null 2>&1 && verb=update
+  gcloud scheduler jobs "$verb" http tracker-sweep \
+    --location="$REGION" \
+    --schedule="*/10 * * * *" \
+    --time-zone=Etc/UTC \
+    --uri="$worker/tasks/sweep" \
+    --http-method=POST \
+    --oidc-service-account-email="$(account tasks)" \
+    --oidc-token-audience="$worker"
+}
+
 # To query Cloud SQL from this machine, use the Cloud SQL Auth Proxy
 # (https://docs.cloud.google.com/sql/docs/postgres/sql-proxy). It signs in
 # with `gcloud auth application-default login`:
@@ -331,10 +450,10 @@ step_schedule() {
 # psql asks for the password, which is in the database-url secret.
 
 case "${1:-}" in
-  apis | registry | database | secrets | accounts | image | migrate | seed | api | collector | schedule)
+  apis | registry | database | secrets | accounts | image | migrate | seed | api | queue | worker | collector | schedule | sweeper)
     "step_$1"
     ;;
   *)
-    die "give one step: apis, registry, database, secrets, accounts, image, migrate, seed, api, collector, or schedule"
+    die "give one step: apis, registry, database, secrets, accounts, image, migrate, seed, api, queue, worker, collector, schedule, or sweeper"
     ;;
 esac

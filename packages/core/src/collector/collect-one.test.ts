@@ -2,7 +2,16 @@ import { callAttempts, responses } from '@tracker/db';
 import { createTestDatabase, type TestDatabase } from '@tracker/db/testing';
 import { asc, eq } from 'drizzle-orm';
 import { pino } from 'pino';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest';
+import { PARSER_VERSION } from '../contracts/parser.ts';
 import { EngineError, type EngineAdapter } from '../contracts/engine.ts';
 import {
   createFakeAdapter,
@@ -115,6 +124,49 @@ describe('collectOne', () => {
     expect(await attempts()).toEqual([
       { attemptNo: 1, outcome: 'ok', httpStatus: null, errorCode: null },
     ]);
+  });
+
+  it('leaves the answer unqueued when there is no queue', async () => {
+    await collectOne(deps({}), responseId);
+
+    expect((await response()).parseStatus).toBe('none');
+  });
+
+  it('marks the answer queued and enqueues its parse task', async () => {
+    const enqueue = vi.fn().mockResolvedValue(undefined);
+
+    await collectOne({ ...deps({}), queue: { enqueue } }, responseId);
+
+    expect((await response()).parseStatus).toBe('queued');
+    expect(enqueue).toHaveBeenCalledExactlyOnceWith(
+      'parse',
+      { responseId, parserVersion: PARSER_VERSION },
+      { dedupeKey: `parse-${responseId}-v${PARSER_VERSION}` },
+    );
+  });
+
+  it('keeps the answer when the enqueue fails', async () => {
+    const enqueue = vi.fn().mockRejectedValue(new Error('queue down'));
+
+    expect(
+      await collectOne({ ...deps({}), queue: { enqueue } }, responseId),
+    ).toBe('ok');
+
+    // Still `queued`: the sweeper finds it there and enqueues it again.
+    expect(await response()).toMatchObject({
+      status: 'ok',
+      parseStatus: 'queued',
+    });
+  });
+
+  it('enqueues nothing for a call that fails', async () => {
+    const enqueue = vi.fn().mockResolvedValue(undefined);
+    const adapter = { failure: failFirst(9, unavailable) };
+
+    await collectOne({ ...deps(adapter), queue: { enqueue } }, responseId);
+
+    expect(enqueue).not.toHaveBeenCalled();
+    expect((await response()).parseStatus).toBe('none');
   });
 
   it('retries a retryable error with growing waits, then saves the answer', async () => {
