@@ -448,7 +448,7 @@ Built in one step. The GCP part is written and not yet run.
 - **The SQL returns counts and sums; JavaScript divides.** A rate is then always `count / n` with both numbers at hand, and a slice with no answers gives `null` with `n = 0`, never a division by zero.
 - **Visibility is two grouped queries,** answers per day and engine, and mentions per brand, day, and engine. The totals for a brand, an engine, or a day are added up from those rows. Rejected: one query per slice, which reads the same rows three times.
 - **Volatility reads one row per answer with its brand ids in order, and compares the answers in JavaScript.** Jaccard similarity over every pair inside a group is awkward in SQL and the groups are small.
-- **A group is one run, one prompt, and one engine, as the contract says.** With one sample per run no group has two answers, so the volatility numbers are empty on the deployed data. **Open:** group by UTC day instead, which gives four answers per group at four runs a day. That changes the wording of `contracts/metrics.ts`, so it waits for a decision.
+- **A group is one UTC day, one prompt, and one engine.** The plan grouped by run, which needs several samples per run. The collector takes one sample per run, four runs a day, so a run alone has nothing to compare and the numbers were empty. Grouping by day compares the day's four answers, hours apart. The wording of `contracts/metrics.ts` changed with it; the shape of the response did not. Rejected: two samples per run, which doubles the cost of collection.
 - **The pipeline numbers are one query with `grouping sets`,** which returns a row per engine and one for all engines together. Percentiles come from `percentile_cont`.
 - **Responses are cached in memory for five minutes, per metric, project, and date range,** and sent with `cache-control: public, max-age=300`. The API runs on one instance, so one map is enough.
 - **The tests insert a small data set and check every number by hand:** 7 parsed answers over two days, one group that disagrees, two that agree, one answer not parsed, one failed call, and a second project that must not be counted.
@@ -487,3 +487,9 @@ Built in one step. The GCP part is written and not yet run.
 - **Everything the dashboard uses is a development dependency.** `pnpm fetch --prod` puts every production dependency of the workspace into the other image, and Next.js and React added about 400 MB to it. The build bundles them, so nothing needs them at run time.
 - **`infra/setup.sh web` deploys it as a public Cloud Run service under an account with no roles.** It holds no secret. The `image` step now builds and pushes both images.
 - **CI builds the dashboard** after the tests.
+
+### The first dashboard deploy, 10 December 2026
+
+- **The `api` and `web` steps deployed a tag that was never pushed.** The `image` step had refused to build because the working tree held an uncommitted change, and the steps after it ran anyway. Cloud Run accepted both deploys and then failed with "Image not found". The API kept serving its old revision; the dashboard had none.
+- **Every deploy step now checks the registry for this commit's image first** and stops with the command to run. This is the second time a missing image got as far as Cloud Run.
+- **`infra/setup.sh` takes several steps in one command** and stops at the first that fails, so `image` failing can no longer be followed by a deploy.

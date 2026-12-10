@@ -12,8 +12,8 @@ export interface Headline {
 }
 
 /**
- * The disagreement rate when any question was asked at least twice, since
- * that is what the project set out to measure. Otherwise the most-named
+ * The disagreement rate when any question was asked at least twice in a day,
+ * since that is what the project set out to measure. Otherwise the most-named
  * brand. Null when there are no parsed answers at all.
  */
 export function headline(
@@ -23,7 +23,7 @@ export function headline(
   const { disagreementRate, answers } = volatility.overall;
   if (disagreementRate.n > 0) {
     return {
-      sentence: `Asked the same question again, an engine named a different brand first in ${percent(disagreementRate.value)} of cases.`,
+      sentence: `Asked the same question again on the same day, an engine named a different brand first in ${percent(disagreementRate.value)} of cases.`,
       sample: `${disagreementRate.count} of ${plural(disagreementRate.n, 'repeated question')}, ${plural(answers, 'answer')}`,
     };
   }

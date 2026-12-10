@@ -6,7 +6,7 @@
 //   An answer still waiting for the parser has no mentions yet, and counting
 //   it would look like an answer that names no brand.
 // - A "day" is the UTC date of the answer's run slot.
-// - A "group" is every answer of one run to one prompt from one engine.
+// - A "group" is every answer of one day to one prompt from one engine.
 //
 // SQL does the counting where a count is enough. The volatility numbers
 // compare the answers of a group pair by pair, which is plain code over one
@@ -220,7 +220,7 @@ export async function visibility(
 
 /** One answer: where it belongs, and the brands it names in order. */
 interface AnswerBrands extends Record<string, unknown> {
-  run_id: number;
+  day: string;
   prompt_id: number;
   engine_id: string;
   brand_ids: number[];
@@ -237,9 +237,12 @@ interface Group {
   similarity: number;
 }
 
-/** The group an answer belongs to: one run, one prompt, one engine. */
+/**
+ * The group an answer belongs to: one UTC day, one prompt, one engine. Not one
+ * run: with one sample per run, a run alone has nothing to compare.
+ */
 const groupKey = (answer: AnswerBrands) =>
-  `${answer.run_id}|${answer.prompt_id}|${answer.engine_id}`;
+  `${answer.day}|${answer.prompt_id}|${answer.engine_id}`;
 
 /** Shared brands divided by all brands of the two answers; 1 when both name none. */
 export function jaccard(a: readonly number[], b: readonly number[]): number {
@@ -293,8 +296,7 @@ export async function volatility(
   const [head, answers, promptRows] = await Promise.all([
     common(db, projectId, query),
     db.execute<AnswerBrands>(sql`
-      select a.run_id::int as run_id, a.prompt_id::int as prompt_id,
-        a.engine_id,
+      select ${DAY} as day, a.prompt_id::int as prompt_id, a.engine_id,
         coalesce(
           (
             select array_agg(m.brand_id::int order by m.position)

@@ -62,7 +62,7 @@ describe('headline', () => {
   it('leads with the disagreement rate when questions were repeated', () => {
     expect(headline(visibility, volatilityOf(9, 20))).toEqual({
       sentence:
-        'Asked the same question again, an engine named a different brand first in 45% of cases.',
+        'Asked the same question again on the same day, an engine named a different brand first in 45% of cases.',
       sample: '9 of 20 repeated questions, 80 answers',
     });
   });

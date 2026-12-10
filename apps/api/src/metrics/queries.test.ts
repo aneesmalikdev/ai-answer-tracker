@@ -23,6 +23,7 @@ import { jaccard, pipeline, visibility, volatility } from './queries.ts';
 let t: TestDatabase;
 let app: FastifyInstance;
 let projectId: number;
+let otherProjectId: number;
 const brand = { a: 0, b: 0, c: 0 };
 const prompt = { one: 0, two: 0 };
 
@@ -35,7 +36,10 @@ const prompt = { one: 0, two: 0 };
 //   prompt two, google: one answer not parsed yet, one failed call
 // Day two (9 December), one run, 1 sample:
 //   prompt one, openai: [A]
-// Another project has one answer that names its own brand.
+// Another project asks one question to openai in three runs, one sample each:
+//   8 December 06:00: [Foreign]
+//   8 December 18:00: []           the same day: one group, which disagrees
+//   9 December 00:30: [Foreign]    the next day: alone, so no group
 //
 // So there are 7 parsed answers, 5 of which name a brand; 8 `ok` calls and 1
 // failed one.
@@ -60,6 +64,7 @@ beforeAll(async () => {
     ])
     .returning();
   projectId = project!.id;
+  otherProjectId = other!.id;
 
   const [a, b, c, foreign] = await db
     .insert(brands)
@@ -82,7 +87,7 @@ beforeAll(async () => {
     .returning();
   Object.assign(prompt, { one: one!.id, two: two!.id });
 
-  const [dayOne, dayTwo, otherRun] = await db
+  const [dayOne, dayTwo, otherRun, otherLater, otherNextDay] = await db
     .insert(runs)
     .values([
       {
@@ -100,13 +105,17 @@ beforeAll(async () => {
         status: 'done',
         samplesPerPrompt: 1,
       },
-      {
+      ...[
+        '2026-12-08T06:00:00Z',
+        '2026-12-08T18:00:00Z',
+        '2026-12-09T00:30:00Z',
+      ].map((slot) => ({
         projectId: other!.id,
-        slot: new Date('2026-12-08T06:00:00Z'),
-        trigger: 'schedule',
-        status: 'done',
+        slot: new Date(slot),
+        trigger: 'schedule' as const,
+        status: 'done' as const,
         samplesPerPrompt: 1,
-      },
+      })),
     ])
     .returning();
 
@@ -187,6 +196,10 @@ beforeAll(async () => {
   await call(day1, prompt.two, 'google', 2, { status: 'failed', attempts: 3 });
   await call(dayTwo!.id, prompt.one, 'openai', 1, { names: [A] });
   await call(otherRun!.id, elsewhere!.id, 'openai', 1, {
+    names: [foreign!.id],
+  });
+  await call(otherLater!.id, elsewhere!.id, 'openai', 1);
+  await call(otherNextDay!.id, elsewhere!.id, 'openai', 1, {
     names: [foreign!.id],
   });
 });
@@ -333,6 +346,19 @@ describe('volatility', () => {
       [prompt.one, 'Prompt one?', rate(1, 2)],
       [prompt.two, 'Prompt two?', rate(0, 1)],
     ]);
+  });
+
+  it('groups the answers of one day across its runs, and not across days', async () => {
+    const result = await volatility(t.db, otherProjectId, {});
+
+    // The two answers of 8 December form the only group: one names a brand
+    // and one names none. The answer of 9 December has nothing to compare to.
+    expect(result.overall).toEqual({
+      disagreementRate: rate(1, 1),
+      setSimilarity: { value: 0, n: 1 },
+      answers: 2,
+    });
+    expect(result.byPrompt.map((p) => p.text)).toEqual(['Elsewhere?']);
   });
 
   it('has no group on a day with one answer per question', async () => {

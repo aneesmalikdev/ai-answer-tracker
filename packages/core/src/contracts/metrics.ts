@@ -15,8 +15,9 @@
 // - An "answer" is a `responses` row with status `ok`.
 // - A "day" is the UTC calendar date of the answer's run slot (`runs.slot`), so
 //   every sample of one run falls on the same day.
-// - A "group" is the set of answers of one run, one prompt, and one engine:
-//   the same question asked several times, minutes apart.
+// - A "group" is the set of answers of one day, one prompt, and one engine:
+//   the same question asked several times that day. With one sample per run
+//   the answers are hours apart, one from each of the day's runs.
 
 import * as z from 'zod';
 import { EngineIdSchema } from './engine.ts';

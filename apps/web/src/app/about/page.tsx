@@ -100,9 +100,10 @@ export default async function AboutPage() {
               that name at least one tracked brand.
             </Term>
             <Term name="Disagreement rate">
-              Of the questions one engine was asked more than once in a run, the
-              share where its answers did not all name the same brand first. An
-              answer with no tracked brand counts as its own answer.
+              Take every question one engine was asked more than once on the
+              same day. The rate is the share of those where its answers did not
+              all name the same brand first. An answer with no tracked brand
+              counts as its own answer.
             </Term>
             <Term name="Set similarity">
               For the same repeated questions, how much the sets of brands named

@@ -26,7 +26,12 @@
 #   infra/setup.sh web         # deploys the public dashboard
 #
 # Every step can run again: it creates what is missing and updates the rest.
-# To deploy a new commit: image, migrate, api, worker, collector, web.
+# To deploy a new commit, after committing it:
+#
+#   infra/setup.sh image migrate api worker collector web
+#
+# Several steps run in the order given and stop at the first that fails. A
+# deploy step refuses to run until the image step has pushed this commit.
 #
 # Needs gcloud, logged in as a project owner, and Docker.
 #
@@ -257,7 +262,7 @@ step_accounts() {
 step_image() {
   # The image is tagged with the commit, so it must hold exactly that commit.
   [[ -z "$(git status --porcelain)" ]] ||
-    die "the working tree has changes; commit them first"
+    die "the working tree has changes; commit them first, then run the image step again"
   gcloud auth configure-docker "$REGION-docker.pkg.dev" --quiet
   # Cloud Run runs linux/amd64 images.
   docker build --platform linux/amd64 -t "$IMAGE" .
@@ -267,9 +272,18 @@ step_image() {
   echo "Pushed $IMAGE and $WEB_IMAGE"
 }
 
+# Stops unless this commit's image is in the registry. Cloud Run accepts a
+# deploy of a tag that does not exist and only then fails with "Image not
+# found", which leaves a broken revision behind.
+require_image() {
+  gcloud artifacts docker images describe "$1" >/dev/null 2>&1 ||
+    die "the image $1 is not in the registry. Commit, then run: infra/setup.sh image"
+}
+
 # Deploys a one-off Cloud Run job that runs a CLI against Cloud SQL as the
 # migrate account, then runs it and waits.
 run_once() {
+  require_image "$IMAGE"
   gcloud run jobs deploy "tracker-$1" \
     --image="$IMAGE" \
     --region="$REGION" \
@@ -294,6 +308,7 @@ step_seed() {
 }
 
 step_api() {
+  require_image "$IMAGE"
   # Public: the invoker IAM check is off, which Google recommends over
   # granting the invoker role to allUsers. Write routes check x-admin-key.
   # One instance at most, for the database's connection limit.
@@ -334,6 +349,7 @@ step_queue() {
 }
 
 step_worker() {
+  require_image "$IMAGE"
   # Private: a request needs an identity token of an account with the invoker
   # role, and only the tasks account has it. One instance and 5 requests at
   # once, the queue's own limit, which also keeps the worker to a few database
@@ -366,6 +382,7 @@ step_worker() {
 }
 
 step_collector() {
+  require_image "$IMAGE"
   local budget="${DAILY_BUDGET_USD:?Set DAILY_BUDGET_USD, the daily cap in US dollars}"
   local secrets=DATABASE_URL=database-url:latest
   local engine variable name
@@ -448,6 +465,7 @@ step_sweeper() {
 }
 
 step_web() {
+  require_image "$WEB_IMAGE"
   # Public, like the API. It holds no secret and has no database access: it
   # reads everything from the API's public routes.
   local api
@@ -476,11 +494,15 @@ step_web() {
 #
 # psql asks for the password, which is in the database-url secret.
 
-case "${1:-}" in
-  apis | registry | database | secrets | accounts | image | migrate | seed | api | queue | worker | collector | schedule | sweeper | web)
-    "step_$1"
-    ;;
-  *)
-    die "give one step: apis, registry, database, secrets, accounts, image, migrate, seed, api, queue, worker, collector, schedule, sweeper, or web"
-    ;;
-esac
+STEPS="apis registry database secrets accounts image migrate seed api queue worker collector schedule sweeper web"
+
+[[ $# -gt 0 ]] || die "give one or more steps, in order: $STEPS"
+# Check every name before running anything.
+for step in "$@"; do
+  [[ " $STEPS " == *" $step "* ]] || die "unknown step '$step'. Steps: $STEPS"
+done
+# Several steps run in the order given and stop at the first that fails.
+for step in "$@"; do
+  echo "== $step"
+  "step_$step"
+done

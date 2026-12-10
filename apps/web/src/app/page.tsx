@@ -373,7 +373,7 @@ export default async function OverviewPage() {
                     </Link>
                     <span className="text-xs text-muted-foreground">
                       {stats
-                        ? `different first brand in ${stats.disagreementRate.count} of ${plural(stats.disagreementRate.n, 'repeat')}`
+                        ? `first brand differed within a day in ${stats.disagreementRate.count} of ${plural(stats.disagreementRate.n, 'case')}`
                         : null}
                       {prompt.active ? null : ' no longer asked'}
                     </span>
