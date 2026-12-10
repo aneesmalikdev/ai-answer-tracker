@@ -35,6 +35,7 @@ describe('formatting', () => {
     expect(decimal(4 / 3)).toBe('1.33');
     expect(decimal(null)).toBe('–');
     expect(seconds(12840)).toBe('12.8 s');
+    expect(seconds(2_336_380)).toBe('38.9 min');
     expect(seconds(null)).toBe('–');
     expect(usd(0.0196)).toBe('$0.020');
     expect(usd(23.4)).toBe('$23.40');

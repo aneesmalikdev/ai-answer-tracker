@@ -9,7 +9,7 @@ Run from the repository root. Needs Node.js 24 or newer (CI runs 26), pnpm 12, a
 - `pnpm install`
 - `docker compose up -d` starts PostgreSQL 18 on localhost:5432.
 - `pnpm db:migrate` applies `packages/db/migrations/*.sql`.
-- `pnpm seed` loads `seed/*.json`. `pnpm collect --project ai-search-visibility-tools` runs the collector once; it uses the fake engine unless `ENGINE_MODE=live`.
+- `pnpm seed` loads `seed/*.json`. `pnpm seed --prune` also deletes the brands the file no longer lists; raise `PARSER_VERSION` and run `pnpm parse:backfill` after it. `pnpm collect --project ai-search-visibility-tools` runs the collector once; it uses the fake engine unless `ENGINE_MODE=live`.
 - `pnpm parse:backfill` enqueues a parse task for every answer the current parser has not parsed. It needs `WORKER_URL` and a running worker.
 - `pnpm test` runs every test. PostgreSQL must be running.
 - `pnpm test --project @tracker/db` runs one package: `@tracker/api`, `@tracker/worker`, `@tracker/core`, `@tracker/db`, or `@tracker/web`.

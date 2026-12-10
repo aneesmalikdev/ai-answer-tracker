@@ -69,7 +69,8 @@ function RateCell({
       >
         {percent(rate.value)}
       </Link>
-      <span className="block text-xs text-muted-foreground">
+      {/* Darker than the usual muted text, which is too faint on a shaded cell. */}
+      <span className="block text-xs text-foreground/75">
         {rate.count} of {rate.n}
       </span>
     </TableCell>

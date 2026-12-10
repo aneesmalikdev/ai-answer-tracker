@@ -1,13 +1,21 @@
 // Loads the JSON files in seed/ into the database: one project with its brands
 // and prompts, and the rows of the `engines` table.
 //
-// Running it again is safe. It adds what is missing and updates what changed,
-// and it never deletes a row or deactivates a prompt: removing a brand or a
-// prompt is a deliberate change made through the API, not a side effect of
+// Running it again is safe. It adds what is missing and updates what changed.
+// It never deactivates a prompt, and it deletes a brand only when asked to
+// (`prune`): removing something is a deliberate change, not a side effect of
 // editing a file.
 
-import { brands, engines, projects, prompts, type Database } from '@tracker/db';
-import { sql } from 'drizzle-orm';
+import {
+  brands,
+  citations,
+  engines,
+  mentions,
+  projects,
+  prompts,
+  type Database,
+} from '@tracker/db';
+import { and, eq, inArray, notInArray, sql } from 'drizzle-orm';
 import * as z from 'zod';
 import { EngineIdSchema } from '../contracts/engine.ts';
 
@@ -84,15 +92,29 @@ export const SeedEnginesFileSchema = z.strictObject({
 export type SeedProjectFile = z.infer<typeof SeedProjectFileSchema>;
 export type SeedEnginesFile = z.infer<typeof SeedEnginesFileSchema>;
 
+export interface SeedProjectResult {
+  projectId: number;
+  brands: number;
+  newPrompts: number;
+  /** Brands deleted because the file no longer lists them. 0 without `prune`. */
+  removedBrands: number;
+}
+
 /**
  * Creates the project, or renames it, then adds its brands and prompts.
  * A brand that exists by name gets the file's aliases, domain, and case
  * setting. A prompt that exists by text is left as it is.
+ *
+ * With `prune`, the project's brands that the file does not list are deleted,
+ * with their mentions; a citation on such a brand's site stays, linked to no
+ * brand. The other mentions of those answers keep their old positions until
+ * the answers are parsed again, so run a backfill afterwards.
  */
 export async function seedProject(
   db: Database,
   file: SeedProjectFile,
-): Promise<{ projectId: number; brands: number; newPrompts: number }> {
+  opts: { prune?: boolean } = {},
+): Promise<SeedProjectResult> {
   return db.transaction(async (tx) => {
     const [project] = await tx
       .insert(projects)
@@ -136,7 +158,38 @@ export async function seedProject(
             .onConflictDoNothing({ target: [prompts.projectId, prompts.text] })
             .returning({ id: prompts.id });
 
-    return { projectId, brands: file.brands.length, newPrompts: added.length };
+    let removedBrands = 0;
+    if (opts.prune) {
+      const gone = await tx
+        .select({ id: brands.id })
+        .from(brands)
+        .where(
+          and(
+            eq(brands.projectId, projectId),
+            notInArray(
+              brands.name,
+              file.brands.map((brand) => brand.name),
+            ),
+          ),
+        );
+      const ids = gone.map((brand) => brand.id);
+      if (ids.length > 0) {
+        await tx.delete(mentions).where(inArray(mentions.brandId, ids));
+        await tx
+          .update(citations)
+          .set({ brandId: null })
+          .where(inArray(citations.brandId, ids));
+        await tx.delete(brands).where(inArray(brands.id, ids));
+      }
+      removedBrands = ids.length;
+    }
+
+    return {
+      projectId,
+      brands: file.brands.length,
+      newPrompts: added.length,
+      removedBrands,
+    };
   });
 }
 

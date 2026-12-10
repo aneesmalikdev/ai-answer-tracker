@@ -1,6 +1,9 @@
 // `pnpm seed`: loads seed/engines.json and seed/demo-project.json into
 // DATABASE_URL, or into the docker-compose database when it is not set.
 // Run `pnpm db:migrate` first.
+//
+//   --prune   also delete the project's brands that the file no longer lists,
+//             with their mentions. Run `pnpm parse:backfill` afterwards.
 
 import { readFile } from 'node:fs/promises';
 import { createDb, databaseUrl } from '@tracker/db';
@@ -26,13 +29,16 @@ const projectFile = SeedProjectFileSchema.parse(
 const { db, pool } = createDb();
 try {
   const engines = await seedEngines(db, enginesFile);
-  const project = await seedProject(db, projectFile);
+  const project = await seedProject(db, projectFile, {
+    prune: process.argv.includes('--prune'),
+  });
   // Print where the rows went, without the password.
   const { host, pathname } = new URL(databaseUrl());
   console.log(
     `Seeded ${host}${pathname}: ${engines.engines} engines; project ` +
       `"${projectFile.project.slug}" (id ${project.projectId}) with ` +
-      `${project.brands} brands and ${project.newPrompts} new prompts`,
+      `${project.brands} brands and ${project.newPrompts} new prompts; ` +
+      `${project.removedBrands} brands removed`,
   );
 } finally {
   await pool.end();

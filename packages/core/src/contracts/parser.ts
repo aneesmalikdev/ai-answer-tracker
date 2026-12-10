@@ -6,11 +6,14 @@
 import type { EngineCitation } from './engine.ts';
 
 /**
- * Raise this when the parser's rules change. Every answer stores the version
- * that parsed it, and a backfill sends every answer below the current version
- * through the queue again.
+ * Raise this when the parser's rules change, or when the list of tracked
+ * brands changes and stored answers must be read again. Every answer stores
+ * the version that parsed it, and a backfill sends every answer below the
+ * current version through the queue again.
+ *
+ * 2 (10 December 2026): three brands removed and three added.
  */
-export const PARSER_VERSION = 1;
+export const PARSER_VERSION = 2;
 
 /** One tracked brand. A row of the `brands` table can be passed as it is. */
 export interface ParserBrand {

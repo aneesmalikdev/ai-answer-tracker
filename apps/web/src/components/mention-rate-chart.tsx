@@ -29,10 +29,16 @@ export function MentionRateChart({
   points: ChartPoint[];
 }) {
   return (
-    <div className="h-72 w-full text-xs" aria-hidden="true">
+    <div
+      className="h-72 w-full text-xs"
+      role="img"
+      aria-label={`Line chart of the mention rate per day for ${series.map((line) => line.name).join(', ')}. The table below holds the same numbers.`}
+    >
       <ResponsiveContainer width="100%" height="100%">
         <LineChart
           data={points}
+          // The chart is one image to a screen reader; the table carries the values.
+          accessibilityLayer={false}
           margin={{ top: 8, right: 16, bottom: 0, left: 0 }}
         >
           <CartesianGrid vertical={false} stroke="var(--chart-grid)" />

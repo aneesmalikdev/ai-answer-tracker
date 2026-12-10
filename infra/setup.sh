@@ -24,6 +24,7 @@
 #   infra/setup.sh schedule    # starts the collector at $SCHEDULE
 #   infra/setup.sh sweeper     # calls the worker's sweep every 10 minutes
 #   infra/setup.sh web         # deploys the public dashboard
+#   infra/setup.sh backfill    # parses stored answers again, after a parser change
 #
 # Every step can run again: it creates what is missing and updates the rest.
 # To deploy a new commit, after committing it:
@@ -304,7 +305,33 @@ step_migrate() {
 step_seed() {
   # Seeding again resets the seeded brands' aliases and domains to the file's
   # values, undoing edits made through the API. Prompts are only added.
-  run_once seed packages/core/src/cli/seed.ts
+  # With SEED_PRUNE=1 it also deletes the brands the file no longer lists,
+  # with their mentions; run the backfill step afterwards.
+  run_once seed "packages/core/src/cli/seed.ts${SEED_PRUNE:+,--prune}"
+}
+
+step_backfill() {
+  # Sends every answer the current parser version has not parsed through the
+  # queue again. Run it after deploying a worker with a higher PARSER_VERSION.
+  # It runs as the collector's account, which may read the database and add
+  # tasks; it gets no provider key.
+  require_image "$IMAGE"
+  local worker
+  worker="$(worker_url)"
+  [[ -n "$worker" ]] || die "deploy the worker first"
+
+  gcloud run jobs deploy tracker-backfill \
+    --image="$IMAGE" \
+    --region="$REGION" \
+    --service-account="$(account collector)" \
+    --set-cloudsql-instances="$CONNECTION_NAME" \
+    --set-secrets=DATABASE_URL=database-url:latest \
+    --set-env-vars="$(queue_env "$worker")" \
+    --command=node \
+    --args=packages/core/src/cli/parse-backfill.ts \
+    --max-retries=0 \
+    --task-timeout=10m
+  gcloud run jobs execute tracker-backfill --region="$REGION" --wait
 }
 
 step_api() {
@@ -494,7 +521,7 @@ step_web() {
 #
 # psql asks for the password, which is in the database-url secret.
 
-STEPS="apis registry database secrets accounts image migrate seed api queue worker collector schedule sweeper web"
+STEPS="apis registry database secrets accounts image migrate seed api queue worker collector schedule sweeper web backfill"
 
 [[ $# -gt 0 ]] || die "give one or more steps, in order: $STEPS"
 # Check every name before running anything.

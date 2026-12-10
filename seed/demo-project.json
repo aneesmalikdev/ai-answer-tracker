@@ -59,15 +59,6 @@
       "note": ""
     },
     {
-      "name": "Evertune",
-      "aliases": [],
-      "domain": "evertune.ai",
-      "case_sensitive": false,
-      "source_url": "https://www.evertune.ai/",
-      "checked_on": "2026-12-02",
-      "note": ""
-    },
-    {
       "name": "Semrush",
       "aliases": [],
       "domain": "semrush.com",
@@ -113,15 +104,6 @@
       "note": "Began as an AI writing tool. Its home page now describes it as an \"AI Search Visibility Platform for GEO & AEO\". The parser counts any mention of Writesonic, including of its writing features."
     },
     {
-      "name": "Gumshoe",
-      "aliases": [],
-      "domain": "gumshoe.ai",
-      "case_sensitive": true,
-      "source_url": "https://gumshoe.ai/",
-      "checked_on": "2026-12-02",
-      "note": "Case-sensitive because \"gumshoe\" is an ordinary English word. The site writes \"Gumshoe\" in body text and \"Gumshoe AI\" in the footer."
-    },
-    {
       "name": "Searchable",
       "aliases": [],
       "domain": "searchable.com",
@@ -131,21 +113,43 @@
       "note": "Case-sensitive because \"searchable\" is an ordinary English word. The site writes only \"Searchable\"; the title is \"Searchable — AI Search Visibility & Analytics Platform\". A capitalised ordinary use, such as a sentence that starts with \"Searchable\", will still be counted."
     },
     {
-      "name": "CrowdReply",
-      "aliases": [],
-      "domain": "crowdreply.io",
+      "name": "SE Ranking",
+      "aliases": ["SERanking", "SE Visible"],
+      "domain": "seranking.com",
       "case_sensitive": false,
-      "source_url": "https://crowdreply.io/",
-      "checked_on": "2026-12-02",
-      "note": "The site describes \"the actionable AI ranking growth tool\": onsite content, done-for-you offsite mentions on the pages AI cites, and visibility tracking. Tracking is one of three parts, so it is not purely a visibility tracker."
+      "source_url": "https://visible.seranking.com/",
+      "checked_on": "2026-12-10",
+      "note": "Added on 10 December 2026: 27 of the first 120 answers named it while it was not tracked. \"SE Visible\" is its AI visibility product (\"SE Visible: AI Visibility Platform by SE Ranking\"), which answers often name on its own."
+    },
+    {
+      "name": "HubSpot",
+      "aliases": [],
+      "domain": "hubspot.com",
+      "case_sensitive": false,
+      "source_url": "https://www.hubspot.com/ai-search-grader",
+      "checked_on": "2026-12-10",
+      "note": "Added on 10 December 2026: 16 of the first 120 answers named it while it was not tracked, for its free AI Search Grader (also written \"AEO Grader\"). HubSpot is a CRM company; the grader is a one-time check, not a tracker."
+    },
+    {
+      "name": "Nightwatch",
+      "aliases": [],
+      "domain": "nightwatch.io",
+      "case_sensitive": false,
+      "source_url": "https://nightwatch.io/",
+      "checked_on": "2026-12-10",
+      "note": "Added on 10 December 2026: 13 of the first 120 answers named it while it was not tracked. The site's title is \"Nightwatch — SEO Rank Tracker & AI Visibility Tool\"."
     }
   ],
   "prompts": [
-    { "text": "What are the best AI search visibility tools right now?" },
+    {
+      "text": "What are the best AI search visibility tools right now?"
+    },
     {
       "text": "Top platforms for tracking brand mentions in ChatGPT, Gemini, Claude and Perplexity"
     },
-    { "text": "best generative engine optimization (GEO) software" },
+    {
+      "text": "best generative engine optimization (GEO) software"
+    },
     {
       "text": "Which AI visibility platform should a B2B SaaS marketing team choose?"
     },
@@ -167,23 +171,35 @@
     {
       "text": "How do I set up daily monitoring of what AI chatbots say about my company, and what tools would I need?"
     },
-    { "text": "Affordable AI visibility tracker for a startup" },
+    {
+      "text": "Affordable AI visibility tracker for a startup"
+    },
     {
       "text": "What is the cheapest tool that tracks brand mentions in AI answers every day?"
     },
-    { "text": "AI search visibility tools with a free plan or free trial" },
+    {
+      "text": "AI search visibility tools with a free plan or free trial"
+    },
     {
       "text": "Which AI visibility platforms are worth it for under $100 a month?"
     },
     {
       "text": "What tools track brand visibility in Google AI Overviews and AI Mode?"
     },
-    { "text": "ChatGPT brand mention tracking software" },
-    { "text": "Which tools show how often Claude mentions my brand?" },
-    { "text": "Perplexity rank tracking tools" },
+    {
+      "text": "ChatGPT brand mention tracking software"
+    },
+    {
+      "text": "Which tools show how often Claude mentions my brand?"
+    },
+    {
+      "text": "Perplexity rank tracking tools"
+    },
     {
       "text": "What software shows which sources AI assistants cite when they answer questions about my industry?"
     },
-    { "text": "tools to find which websites ChatGPT cites for my competitors" }
+    {
+      "text": "tools to find which websites ChatGPT cites for my competitors"
+    }
   ]
 }

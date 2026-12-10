@@ -47,9 +47,14 @@ export function decimal(value: number | null, digits = 2): string {
   return value.toLocaleString('en-US', { maximumFractionDigits: digits });
 }
 
-/** Milliseconds as seconds: 12840 → "12.8 s", 420 → "0.4 s". Null → "–". */
+/**
+ * Milliseconds as seconds, or as minutes from two minutes up: 12840 → "12.8 s",
+ * 420 → "0.4 s", 2336380 → "38.9 min". Null → "–".
+ */
 export function seconds(ms: number | null): string {
-  return ms === null ? NONE : `${(ms / 1000).toFixed(1)} s`;
+  if (ms === null) return NONE;
+  if (ms >= 120_000) return `${(ms / 60_000).toFixed(1)} min`;
+  return `${(ms / 1000).toFixed(1)} s`;
 }
 
 /** US dollars: 0.0196 → "$0.020", 23.4 → "$23.40". Null → "–". */

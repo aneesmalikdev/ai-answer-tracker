@@ -493,3 +493,21 @@ Built in one step. The GCP part is written and not yet run.
 - **The `api` and `web` steps deployed a tag that was never pushed.** The `image` step had refused to build because the working tree held an uncommitted change, and the steps after it ran anyway. Cloud Run accepted both deploys and then failed with "Image not found". The API kept serving its old revision; the dashboard had none.
 - **Every deploy step now checks the registry for this commit's image first** and stops with the command to run. This is the second time a missing image got as far as Cloud Run.
 - **`infra/setup.sh` takes several steps in one command** and stops at the first that fails, so `image` failing can no longer be followed by a deploy.
+
+### The deployed dashboard, 10 December 2026
+
+- **Lighthouse on the overview page found two accessibility errors, both fixed.** The chart was hidden from screen readers but could still take keyboard focus; it is now one labelled image, with the table under it carrying the values. The counts under each percentage were too faint on a shaded cell; they are darker there.
+- **Every page scores 100 for accessibility** on a production build reading the live API.
+- **Warm pages answer in 0.5 to 1.0 seconds; the first request after idle took 2.6 seconds,** because both services scale to zero. Rejected for now: keeping one instance of each running, which costs money every hour for a site with few visitors.
+- **A wait of two minutes or more is printed in minutes.** The first run was parsed 39 minutes after it was collected, because the worker did not exist yet, and "2336.4 s" was unreadable.
+
+## The tracked brands, revised after the first 120 answers (10 December 2026)
+
+- **Three brands were removed and three added; the list still has 15.** After two runs (120 answers from three engines), CrowdReply, Evertune, and Gumshoe had not been named once. SE Ranking (27 answers), HubSpot (16), and Nightwatch (13) were not tracked and were named more often than several brands that were.
+- **The untracked names came from a one-off read of every stored answer:** names in bold, tables, headings, and list items, then capitalised words in running prose, each unclear one checked in its sentence. It found 98 platforms. The script is not in the repository; finding untracked brands as a feature stays out of scope.
+- **"SE Visible" is an alias of SE Ranking.** It is that company's AI visibility product, and answers often name it alone.
+- **HubSpot is a CRM company, named here for a free one-time checker.** It is tracked because the engines name it in answer to these questions, which is what the project measures; the dashboard makes no claim about what kind of product it is.
+- **`pnpm seed --prune` deletes the brands the seed file no longer lists,** with their mentions; a citation on such a brand's site stays, linked to no brand. Without the flag the seed still never deletes. Rejected: a migration that deletes rows by brand name, which puts one project's data into the schema history.
+- **`PARSER_VERSION` is 2.** The parser's rules did not change, but the brand list did, and the version is what tells the backfill which answers to read again. It also gives the parse tasks new names, so Cloud Tasks does not refuse them as duplicates of the first parse.
+- **`infra/setup.sh backfill` runs `parse:backfill` as a Cloud Run job** under the collector's account, which may already read the database and add tasks. It gets no provider key.
+- **Rehearsed on the local database:** the seed removed 3 brands, the backfill sent 102 answers through the worker, and every answer and mention ended at version 2.
