@@ -11,6 +11,7 @@ Run from the repository root. Needs Node.js 24 or newer (CI runs 26), pnpm 12, a
 - `pnpm db:migrate` applies `packages/db/migrations/*.sql`.
 - `pnpm seed` loads `seed/*.json`. `pnpm seed --prune` also deletes the brands the file no longer lists; raise `PARSER_VERSION` and run `pnpm parse:backfill` after it. `pnpm collect --project ai-search-visibility-tools` runs the collector once; it uses the fake engine unless `ENGINE_MODE=live`.
 - `pnpm parse:backfill` enqueues a parse task for every answer the current parser has not parsed. It needs `WORKER_URL` and a running worker.
+- `pnpm analyse:backfill` does the same for the model stage: every parsed answer the current `ANALYSIS_VERSION` has not read. The worker must run with `ANALYSIS_PROVIDER` set; locally, `ANALYSIS_PROVIDER=fake`.
 - `pnpm test` runs every test. PostgreSQL must be running.
 - `pnpm test --project @tracker/db` runs one package: `@tracker/api`, `@tracker/worker`, `@tracker/core`, `@tracker/db`, or `@tracker/web`.
 - `pnpm test packages/db/src/migrate.test.ts` runs one file.
@@ -26,7 +27,7 @@ Run from the repository root. Needs Node.js 24 or newer (CI runs 26), pnpm 12, a
 - `Dockerfile` builds one image for every workload but the dashboard, which has `apps/web/Dockerfile`. `infra/setup.sh <step>` holds every `gcloud` command; only Anees runs it.
 - `packages/db` holds the SQL migrations, the Drizzle schema, `createDb()`, and the test helper.
 - `packages/core/src/contracts` holds the shared types and zod schemas. `@tracker/core` exports exactly this folder.
-- `packages/core/src/<engines|collector|queue|parser>/index.ts` and `src/prices.ts` are mapped to `@tracker/core/<name>`.
+- `packages/core/src/<engines|collector|queue|parser|analysis>/index.ts` and `src/prices.ts` are mapped to `@tracker/core/<name>`. `analysis` is the model stage: a language model reads each parsed answer for sentiment, role, strengths, and other products. It is off unless `ANALYSIS_PROVIDER` is set.
 
 ## Code rules
 
@@ -38,7 +39,7 @@ Node.js runs the `.ts` files as they are. There is no build step and no `dist`.
 - No enums, namespaces, or constructor parameter properties.
 - Ids are JavaScript numbers. In raw SQL, `count(*)`, `sum()`, and `avg()` come back from `pg` as strings, so cast them: `::int`, `::float8`.
 - A database test calls `createTestDatabase()` from `@tracker/db/testing` in `beforeAll` and `t.drop()` in `afterAll`. Every test file gets its own migrated database.
-- Tests and local development use the fake engine adapter. No test calls a paid API.
+- Tests and local development use the fake engine adapter and the fake analyser. No test calls a paid API.
 - New environment variables go into `.env.example` with no value.
 - Do not change `packages/core/src/contracts` without asking Anees. The other packages are built against it.
 - A schema change is a new numbered file (`0002_<name>.sql`) plus the matching edit to `packages/db/src/schema.ts`. Never edit a migration that has been applied.

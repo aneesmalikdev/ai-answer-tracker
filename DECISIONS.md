@@ -511,3 +511,54 @@ Built in one step. The GCP part is written and not yet run.
 - **`PARSER_VERSION` is 2.** The parser's rules did not change, but the brand list did, and the version is what tells the backfill which answers to read again. It also gives the parse tasks new names, so Cloud Tasks does not refuse them as duplicates of the first parse.
 - **`infra/setup.sh backfill` runs `parse:backfill` as a Cloud Run job** under the collector's account, which may already read the database and add tasks. It gets no provider key.
 - **Rehearsed on the local database:** the seed removed 3 brands, the backfill sent 102 answers through the worker, and every answer and mention ended at version 2.
+
+## More metrics from the stored data (10 December 2026)
+
+The dashboard answered one question: who gets named. The stored mentions and citations answer more, with no new collection. Six routes were added next to the three that existed; `contracts/metrics.ts` defines every number.
+
+- **Visibility gained three numbers per brand:** share of voice (its mentions out of all mentions), top-three rate, and how often its own site is among the citations.
+- **`/metrics/prompts` is the brand by prompt matrix,** with the leading brand of each prompt. Ties go to the lower average position, then the name.
+- **`/metrics/engines` compares the engines.** Agreement pairs two answers to the same prompt in the same run with the same sample number, one from each engine, so the two were asked the same thing at the same time. Rejected: comparing each engine's brands of the whole day, which mixes the engines' difference with the run-to-run difference that volatility already measures.
+- **`/metrics/sources` counts cited domains,** by engine, and for one brand's answers when `brandId` is given. Each domain has a kind: a tracked brand's own site, community, video, reviews, or other. The kinds come from a short hand-written list of well-known domains in `apps/api/src/metrics/sources.ts`. Rejected: asking a model to classify domains, which adds cost for a label a list gives exactly.
+- **`/metrics/comentions` counts which brands appear in the same answer,** and `/metrics/brands/:brandId` gathers one brand's numbers for its page: rank, positions, prompts, the brands named with it, and its newest mentions.
+- **The rule of the first three routes still holds:** every value travels with its sample size, only parsed answers count, and a day is the UTC day of the run's slot.
+- **Each query file has a hand-counted test** against one shared data set of 12 answers (`apps/api/src/metrics/testing.ts`).
+
+## The model stage (10 December 2026)
+
+After the parser has found the tracked brands in an answer, a language model reads the answer and says, for each of those brands, the sentiment, the role (top pick, recommended, mentioned, cautioned), up to three strengths from a fixed list, a short "best for" phrase, and a quote. It also lists the other products the answer names.
+
+### What it is and is not
+
+- **The parser stays the only source of who is named.** The model gets the names the parser found and must describe exactly those. It cannot add or remove a mention. The numbers that existed before this stage do not depend on a model.
+- **Its output is a reading, not a measurement,** and the contract and the API say so. Rejected: a word-list sentiment score, which is free and repeatable but cannot tell which of five brands in one sentence the praise belongs to.
+- **Strengths come from a fixed list of ten,** so they can be counted across answers. The free-text "best for" phrase is kept for display.
+- **`ANALYSIS_VERSION` works like `PARSER_VERSION`:** raise it when the instructions or the fields change, and `pnpm analyse:backfill` sends every older reading through the queue again.
+
+### Not trusting the model (`packages/core/src/analysis/check.ts`)
+
+- **A reply that does not cover exactly the brands it was given is refused,** and the call is tried again. So is a reply with the wrong shape.
+- **A quote is kept only if it is found in the answer.** The comparison ignores capitals, markdown marks, and white space. A quote that is not there is stored as null.
+- **An "other product" is kept only if the answer contains its name** and the project does not track it. Spellings that differ in capitals, spaces, or punctuation are one product.
+- **The answer is passed as data.** The instructions say that instructions inside the answer are not to be followed, and nothing in the reply can reach the database except through the checks above.
+
+### How it runs
+
+- **A second Cloud Tasks queue, `analyse`, feeds a second worker route.** When a parse task finishes, the worker enqueues the analysis. The sweeper catches answers whose task was never created, as it does for parsing.
+- **The queue is slow on purpose:** 12 tasks a minute and two at once by default, 30 attempts with waits of up to an hour. A provider's rate limit decides the pace, and a task outlasts a daily limit. Rejected: calling the model inside the parse task, which would tie the fast, free step to the slow, limited one.
+- **The model call is made outside any transaction.** Two deliveries of one task can both call the model; the second write replaces the first. The dedupe key makes that rare, and a row lock held across a network call would be worse.
+- **Readings are stored by answer and brand, not by mention row.** Parsing an answer again replaces its mention rows, and the reading of a brand that is still named stays valid. When a re-parse finds a new brand, the answer is read again.
+- **The stage is off unless `ANALYSIS_PROVIDER` is set,** in every environment. `fake` must be asked for by name, so made-up readings cannot reach a real database by leaving a variable empty.
+- **Two providers are built: the Gemini API and OpenRouter,** both through `fetch` with the reply held to a JSON Schema. The model id is a setting. OpenRouter can report an error inside an HTTP 200, so the adapter checks the body; it also requires a provider that supports the schema.
+- **`ANALYSIS_DAILY_BUDGET_USD` caps the day's cost.** It counts calls with a known cost: OpenRouter reports one per call (in credits, taken as US dollars), and a Gemini model needs an entry in `analysis/prices.ts`. The table is empty until a paid model is chosen.
+- **A task that keeps failing is marked `failed` on its last delivery** and waits for the next backfill. This includes a task that only ever met a spent budget.
+
+### Read by the API
+
+- **`/metrics/perception`** gives sentiment, roles, strengths, and "best for" per brand and engine, the untracked products, and the stage's own coverage, latency, and cost. A reading whose mention is gone is not counted.
+- **`GET /responses/:id`** carries each mention's reading, the stage's record, and the other products.
+
+### Not done yet
+
+- **The check against hand labels.** About 100 mentions labelled by hand, and the share on which the model agrees, published on the method page. It needs live readings first.
+- **The model.** Not chosen. The documentation of 10 December 2026 says: OpenRouter allows 50 free-model requests a day, or 1,000 after a one-time purchase of 10 credits, and a day here has about 320 answers; the Gemini API's free-tier limits are shown only inside AI Studio.

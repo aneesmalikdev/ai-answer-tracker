@@ -9,13 +9,15 @@
     "./collector": "./src/collector/index.ts",
     "./queue": "./src/queue/index.ts",
     "./parser": "./src/parser/index.ts",
+    "./analysis": "./src/analysis/index.ts",
     "./prices": "./src/prices.ts"
   },
   "scripts": {
     "typecheck": "tsc",
     "seed": "node --env-file-if-exists=../../.env src/cli/seed.ts",
     "collect": "node --env-file-if-exists=../../.env src/cli/collect.ts",
-    "parse:backfill": "node --env-file-if-exists=../../.env src/cli/parse-backfill.ts"
+    "parse:backfill": "node --env-file-if-exists=../../.env src/cli/parse-backfill.ts",
+    "analyse:backfill": "node --env-file-if-exists=../../.env src/cli/analyse-backfill.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.16.0",

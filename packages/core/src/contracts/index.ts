@@ -5,6 +5,7 @@
 // Every package builds against these files, so a change here is a change to
 // all of them. CLAUDE.md has the rule for changing one.
 
+export * from './analysis.ts';
 export * from './engine.ts';
 export * from './errors.ts';
 export * from './metrics.ts';

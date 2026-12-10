@@ -1,0 +1,317 @@
+// The numbers of the perception response, counted by hand. The answers are
+// those of testing.ts; this file adds what the model stage stored for them:
+//
+//   answer  engine  stage    readings (sentiment, role, strengths, best for)        other products
+//   1       openai  done     Alpha positive top_pick [price, support] "small teams"  Tidewater
+//                            Beta  mixed    recommended [price]
+//                            Gamma negative cautioned
+//   2       openai  done     Beta  positive top_pick [features] "Small teams"
+//                            Alpha neutral  mentioned
+//   3       google  done     Alpha positive recommended [price] "agencies"           Tide Water
+//                            Beta  neutral  mentioned
+//   4       google  failed
+//   5       openai  done     Gamma positive top_pick [coverage]                      Nimbus
+//                            Alpha negative cautioned
+//   6       openai  done     (names no tracked brand)                                Tidewater, Nimbus
+//   7 to 12         waiting
+//
+// So 5 of the 11 answers are read, 1 failed, and 5 wait; 9 of the 17 mentions
+// have a reading.
+
+import {
+  PerceptionResponseSchema,
+  type MentionRole,
+  type Sentiment,
+  type Strength,
+} from '@tracker/core';
+import { analyses, mentionAnalyses, otherProducts } from '@tracker/db';
+import { createTestDatabase, type TestDatabase } from '@tracker/db/testing';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { perception } from './perception.ts';
+import {
+  DAY_ONE,
+  DAY_TWO,
+  rate,
+  seedMetricsFixture,
+  type Fixture,
+} from './testing.ts';
+
+let t: TestDatabase;
+let f: Fixture;
+
+const counts = <K extends string>(
+  keys: readonly K[],
+  some: Partial<Record<K, number>>,
+) =>
+  Object.fromEntries(keys.map((key) => [key, some[key] ?? 0])) as Record<
+    K,
+    number
+  >;
+const sentiment = (some: Partial<Record<Sentiment, number>>) =>
+  counts(['positive', 'neutral', 'mixed', 'negative'], some);
+const roles = (some: Partial<Record<MentionRole, number>>) =>
+  counts(['top_pick', 'recommended', 'mentioned', 'cautioned'], some);
+
+beforeAll(async () => {
+  t = await createTestDatabase();
+  f = await seedMetricsFixture(t.db);
+
+  const done = (
+    answer: number,
+    model: string,
+    latencyMs: number,
+    costUsd: number | null,
+  ) => ({
+    responseId: f.answer[answer]!,
+    status: 'done' as const,
+    analysisVersion: 1,
+    provider: 'fake',
+    model,
+    latencyMs,
+    costUsd,
+  });
+  await t.db.insert(analyses).values([
+    done(1, 'reader-a', 1000, 0.002),
+    done(2, 'reader-a', 2000, 0.004),
+    done(3, 'reader-b', 3000, null),
+    done(5, 'reader-a', 4000, null),
+    done(6, 'reader-a', 5000, null),
+    {
+      responseId: f.answer[4]!,
+      status: 'failed',
+      analysisVersion: 1,
+      provider: 'fake',
+      errorMessage: 'gave up',
+    },
+  ]);
+
+  const reading = (
+    answer: number,
+    brandId: number,
+    s: Sentiment,
+    role: MentionRole,
+    strengths: Strength[] = [],
+    bestFor: string | null = null,
+  ) => ({
+    responseId: f.answer[answer]!,
+    brandId,
+    sentiment: s,
+    role,
+    strengths,
+    bestFor,
+  });
+  const { alpha, beta, gamma } = f.brand;
+  await t.db
+    .insert(mentionAnalyses)
+    .values([
+      reading(
+        1,
+        alpha,
+        'positive',
+        'top_pick',
+        ['price', 'support'],
+        'small teams',
+      ),
+      reading(1, beta, 'mixed', 'recommended', ['price']),
+      reading(1, gamma, 'negative', 'cautioned'),
+      reading(2, beta, 'positive', 'top_pick', ['features'], 'Small teams'),
+      reading(2, alpha, 'neutral', 'mentioned'),
+      reading(3, alpha, 'positive', 'recommended', ['price'], 'agencies'),
+      reading(3, beta, 'neutral', 'mentioned'),
+      reading(5, gamma, 'positive', 'top_pick', ['coverage']),
+      reading(5, alpha, 'negative', 'cautioned'),
+    ]);
+
+  const other = (answer: number, position: number, name: string) => ({
+    responseId: f.answer[answer]!,
+    position,
+    name,
+    nameKey: name.toLowerCase().replace(/[^a-z0-9]/g, ''),
+  });
+  await t.db
+    .insert(otherProducts)
+    .values([
+      other(1, 1, 'Tidewater'),
+      other(3, 1, 'Tide Water'),
+      other(5, 1, 'Nimbus'),
+      other(6, 1, 'Tidewater'),
+      other(6, 2, 'Nimbus'),
+    ]);
+});
+afterAll(() => t.drop());
+
+describe('perception', () => {
+  it('counts how the model stage is doing', async () => {
+    const body = PerceptionResponseSchema.parse(
+      await perception(t.db, f.projectId, {}),
+    );
+
+    expect(body.coverage).toEqual(rate(5, 11));
+    expect(body.stage).toEqual({
+      analysed: 5,
+      failed: 1,
+      waiting: 5,
+      // reader-a read four answers and reader-b one.
+      models: ['reader-a', 'reader-b'],
+      latencyMs: { p50: 3000, p95: 4800, n: 5 },
+      // Two answers have a cost: (0.002 + 0.004) / 2 * 1000.
+      costPer1000Usd: { value: expect.closeTo(3), n: 2 },
+    });
+  });
+
+  it("adds up every reading, and each brand's own", async () => {
+    const body = await perception(t.db, f.projectId, {});
+
+    expect(body.overall).toEqual({
+      mentions: 17,
+      analysed: 9,
+      sentiment: sentiment({ positive: 4, neutral: 2, mixed: 1, negative: 2 }),
+      roles: roles({ top_pick: 3, recommended: 2, mentioned: 2, cautioned: 2 }),
+      netSentiment: { value: 2 / 9, n: 9 },
+      recommendedRate: rate(5, 9),
+    });
+
+    // Most mentioned first: Alpha and Beta have 6 mentions, Gamma 5, Delta 0.
+    expect(body.brands.map((brand) => brand.name)).toEqual([
+      'Alpha',
+      'Beta',
+      'Gamma',
+      'Delta',
+    ]);
+    const [alpha, beta, gamma, delta] = body.brands;
+    expect(alpha!.overall).toEqual({
+      mentions: 6,
+      analysed: 4,
+      sentiment: sentiment({ positive: 2, neutral: 1, negative: 1 }),
+      roles: roles({ top_pick: 1, recommended: 1, mentioned: 1, cautioned: 1 }),
+      netSentiment: { value: 0.25, n: 4 },
+      recommendedRate: rate(2, 4),
+    });
+    expect(beta!.overall).toMatchObject({
+      mentions: 6,
+      // Answer 4 names Beta, but the stage failed on it.
+      analysed: 3,
+      sentiment: sentiment({ positive: 1, neutral: 1, mixed: 1 }),
+      netSentiment: { value: 1 / 3, n: 3 },
+    });
+    expect(gamma!.overall).toMatchObject({
+      mentions: 5,
+      analysed: 2,
+      sentiment: sentiment({ positive: 1, negative: 1 }),
+      netSentiment: { value: 0, n: 2 },
+      recommendedRate: rate(1, 2),
+    });
+    expect(delta!.overall).toEqual({
+      mentions: 0,
+      analysed: 0,
+      sentiment: sentiment({}),
+      roles: roles({}),
+      netSentiment: { value: null, n: 0 },
+      recommendedRate: rate(0, 0),
+    });
+  });
+
+  it('splits a brand by engine, one entry per engine', async () => {
+    const body = await perception(t.db, f.projectId, {});
+    const alpha = body.brands[0]!;
+
+    expect(alpha.byEngine.map((engine) => engine.engineId)).toEqual(
+      body.engines.map((engine) => engine.id),
+    );
+    const of = (id: string) => alpha.byEngine.find((e) => e.engineId === id)!;
+    // openai names Alpha in answers 1, 2, 5, and 9; the first three are read.
+    expect(of('openai')).toMatchObject({
+      mentions: 4,
+      analysed: 3,
+      sentiment: sentiment({ positive: 1, neutral: 1, negative: 1 }),
+    });
+    // google names Alpha in answers 3 and 12; only 3 is read.
+    expect(of('google')).toMatchObject({
+      mentions: 2,
+      analysed: 1,
+      sentiment: sentiment({ positive: 1 }),
+    });
+    expect(of('anthropic')).toMatchObject({ mentions: 0, analysed: 0 });
+  });
+
+  it('lists strengths and best-for phrases, most frequent first', async () => {
+    const body = await perception(t.db, f.projectId, {});
+    const [alpha, beta, gamma, delta] = body.brands;
+
+    expect(alpha!.strengths).toEqual([
+      { strength: 'price', mentions: 2 },
+      { strength: 'support', mentions: 1 },
+    ]);
+    expect(beta!.strengths).toEqual([
+      { strength: 'features', mentions: 1 },
+      { strength: 'price', mentions: 1 },
+    ]);
+    expect(gamma!.strengths).toEqual([{ strength: 'coverage', mentions: 1 }]);
+    expect(delta!.strengths).toEqual([]);
+
+    expect(alpha!.bestFor).toEqual([
+      { phrase: 'agencies', mentions: 1 },
+      { phrase: 'small teams', mentions: 1 },
+    ]);
+    expect(beta!.bestFor).toEqual([{ phrase: 'Small teams', mentions: 1 }]);
+  });
+
+  it('lists the products that are not tracked, one per product', async () => {
+    const body = await perception(t.db, f.projectId, {});
+
+    const engineCounts = (name: string) =>
+      Object.fromEntries(
+        body.others
+          .find((other) => other.name === name)!
+          .byEngine.map((engine) => [engine.engineId, engine.answers]),
+      );
+    expect(body.others.map((other) => [other.name, other.answers])).toEqual([
+      // "Tidewater" twice and "Tide Water" once: one product, the common spelling.
+      ['Tidewater', rate(3, 5)],
+      ['Nimbus', rate(2, 5)],
+    ]);
+    expect(engineCounts('Tidewater')).toEqual({
+      openai: 2,
+      anthropic: 0,
+      google: 1,
+      perplexity: 0,
+    });
+    expect(engineCounts('Nimbus')).toMatchObject({ openai: 2, google: 0 });
+  });
+
+  it('keeps to the days asked for', async () => {
+    const first = await perception(t.db, f.projectId, { to: DAY_ONE });
+    // Day one holds answers 1 to 8, and every reading.
+    expect(first.coverage).toEqual(rate(5, 8));
+    expect(first.overall).toMatchObject({ mentions: 11, analysed: 9 });
+
+    const second = await perception(t.db, f.projectId, { from: DAY_TWO });
+    expect(second.coverage).toEqual(rate(0, 3));
+    expect(second.stage).toMatchObject({ analysed: 0, failed: 0, waiting: 3 });
+    expect(second.overall).toMatchObject({ mentions: 6, analysed: 0 });
+    expect(second.others).toEqual([]);
+  });
+
+  it('keeps to its project', async () => {
+    const body = await perception(t.db, f.otherProjectId, {});
+
+    expect(body.coverage).toEqual(rate(0, 1));
+    expect(body.overall).toMatchObject({ mentions: 1, analysed: 0 });
+    expect(body.others).toEqual([]);
+  });
+
+  it('does not count a reading whose mention is gone', async () => {
+    // A reading of Delta in answer 1, which does not name Delta.
+    await t.db.insert(mentionAnalyses).values({
+      responseId: f.answer[1]!,
+      brandId: f.brand.delta,
+      sentiment: 'positive',
+      role: 'top_pick',
+    });
+
+    const body = await perception(t.db, f.projectId, {});
+
+    expect(body.overall.analysed).toBe(9);
+    expect(body.brands.at(-1)!.overall.analysed).toBe(0);
+  });
+});

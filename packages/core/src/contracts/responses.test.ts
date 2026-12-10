@@ -6,6 +6,7 @@ import type {
 } from '@tracker/db';
 import { describe, expect, expectTypeOf, it } from 'vitest';
 import type * as z from 'zod';
+import type { MentionAnalysis } from './analysis.ts';
 import type { ParsedCitation, ParsedMention } from './parser.ts';
 import {
   AttemptOutcomeSchema,
@@ -169,6 +170,13 @@ describe('GET /responses/:id body', () => {
         occurrences: 1,
         snippet: 'Acme and Globex are the usual picks.',
         cited: true,
+        reading: {
+          sentiment: 'positive',
+          role: 'recommended',
+          strengths: ['price'],
+          bestFor: null,
+          evidence: 'Acme and Globex are the usual picks.',
+        },
       },
     ],
     citations: [
@@ -187,6 +195,13 @@ describe('GET /responses/:id body', () => {
         brandId: null,
       },
     ],
+    analysis: {
+      status: 'done',
+      analysisVersion: 1,
+      model: 'reader-1',
+      analysedAt: '2026-12-04T09:01:10.000Z',
+    },
+    otherProducts: ['Tidewater'],
   };
 
   it('accepts a parsed answer with a retried call', () => {
@@ -213,6 +228,8 @@ describe('GET /responses/:id body', () => {
       parsedAt: null,
       mentions: [],
       citations: [],
+      analysis: null,
+      otherProducts: [],
     };
 
     expect(ResponseDetailSchema.parse(failed)).toEqual(failed);
@@ -241,9 +258,15 @@ describe('GET /responses/:id body', () => {
 
   it('returns mentions and citations as the parser produced them', () => {
     expectTypeOf<
-      Omit<ResponseMention, 'name' | 'aliases' | 'caseSensitive'>
+      Omit<ResponseMention, 'name' | 'aliases' | 'caseSensitive' | 'reading'>
     >().toEqualTypeOf<ParsedMention>();
     expectTypeOf<ResponseCitation>().toEqualTypeOf<ParsedCitation>();
+  });
+
+  it('returns a reading as the model stage stored it', () => {
+    expectTypeOf<NonNullable<ResponseMention['reading']>>().toEqualTypeOf<
+      Omit<MentionAnalysis, 'brandId'>
+    >();
   });
 
   it('returns a call attempt as its row, with the time as text', () => {

@@ -10,13 +10,17 @@ import {
   type ResponseList,
   type ResponseListQuery,
   type ResponseSummary,
+  type Strength,
 } from '@tracker/core';
 import {
+  analyses,
   brands,
   callAttempts,
   citations,
   engines,
+  mentionAnalyses,
   mentions,
+  otherProducts,
   prompts,
   responses,
   runs,
@@ -198,7 +202,14 @@ export async function getResponse(
     .where(eq(responses.id, id));
   if (!row) return undefined;
 
-  const [attemptRows, mentionRows, citationRows] = await Promise.all([
+  const [
+    attemptRows,
+    mentionRows,
+    citationRows,
+    readingRows,
+    analysisRows,
+    otherRows,
+  ] = await Promise.all([
     db
       .select()
       .from(callAttempts)
@@ -231,7 +242,16 @@ export async function getResponse(
       .from(citations)
       .where(eq(citations.responseId, id))
       .orderBy(asc(citations.position)),
+    db.select().from(mentionAnalyses).where(eq(mentionAnalyses.responseId, id)),
+    db.select().from(analyses).where(eq(analyses.responseId, id)),
+    db
+      .select({ name: otherProducts.name })
+      .from(otherProducts)
+      .where(eq(otherProducts.responseId, id))
+      .orderBy(asc(otherProducts.position)),
   ]);
+  const readingOf = new Map(readingRows.map((row) => [row.brandId, row]));
+  const analysis = analysisRows[0];
 
   return {
     ...toSummary(row),
@@ -258,8 +278,32 @@ export async function getResponse(
     })),
     parserVersion: row.parserVersion,
     parsedAt: row.parsedAt?.toISOString() ?? null,
-    mentions: mentionRows,
+    mentions: mentionRows.map((mention) => {
+      const reading = readingOf.get(mention.brandId);
+      return {
+        ...mention,
+        reading: reading
+          ? {
+              sentiment: reading.sentiment,
+              role: reading.role,
+              // Checked against STRENGTHS before they were stored.
+              strengths: reading.strengths as Strength[],
+              bestFor: reading.bestFor,
+              evidence: reading.evidence,
+            }
+          : null,
+      };
+    }),
     citations: citationRows,
+    analysis: analysis
+      ? {
+          status: analysis.status,
+          analysisVersion: analysis.analysisVersion,
+          model: analysis.model,
+          analysedAt: analysis.analysedAt.toISOString(),
+        }
+      : null,
+    otherProducts: otherRows.map((row) => row.name),
   };
 }
 

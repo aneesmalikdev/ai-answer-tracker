@@ -16,11 +16,14 @@ describe('migrations', () => {
       `select tablename from pg_tables where schemaname = 'public' order by tablename`,
     );
     expect(rows.map((row) => row.tablename)).toEqual([
+      'analyses',
       'brands',
       'call_attempts',
       'citations',
       'engines',
+      'mention_analyses',
       'mentions',
+      'other_products',
       'projects',
       'prompts',
       'responses',
@@ -57,7 +60,7 @@ describe('migrations', () => {
     const fresh = await createTestDatabase();
     try {
       await fresh.pool.query(
-        'drop table citations, mentions, call_attempts, responses, runs, engines, prompts, brands, projects, schema_migrations',
+        'drop table other_products, mention_analyses, analyses, citations, mentions, call_attempts, responses, runs, engines, prompts, brands, projects, schema_migrations',
       );
       const results = await Promise.all([
         migrate(fresh.pool),

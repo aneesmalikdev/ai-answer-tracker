@@ -1,3 +1,4 @@
+import { analyserFromEnv } from '@tracker/core/analysis';
 import { queueFromEnv } from '@tracker/core/queue';
 import { createDb } from '@tracker/db';
 import { buildApp } from './app.ts';
@@ -7,6 +8,11 @@ const app = buildApp({
   db,
   queue: await queueFromEnv(process.env),
   maxAttempts: Number(process.env.PARSE_MAX_ATTEMPTS) || undefined,
+  analyser: analyserFromEnv(process.env),
+  analyseMaxAttempts: Number(process.env.ANALYSE_MAX_ATTEMPTS) || undefined,
+  analysisDailyBudgetUsd: process.env.ANALYSIS_DAILY_BUDGET_USD
+    ? Number(process.env.ANALYSIS_DAILY_BUDGET_USD)
+    : undefined,
   logger: true,
   onClose: () => pool.end(),
 });

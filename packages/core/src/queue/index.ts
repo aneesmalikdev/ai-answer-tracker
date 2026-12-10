@@ -1,3 +1,4 @@
+export { enqueueAnalysis } from './analyse-task.ts';
 export {
   createCloudTasksQueue,
   type CloudTasksQueueOptions,

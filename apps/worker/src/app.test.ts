@@ -1,7 +1,10 @@
-import { PARSER_VERSION } from '@tracker/core';
+import { ANALYSIS_VERSION, EngineError, PARSER_VERSION } from '@tracker/core';
+import { createFakeAnalyser } from '@tracker/core/analysis';
 import { createLocalQueue, RETRY_COUNT_HEADER } from '@tracker/core/queue';
 import {
+  analyses,
   brands,
+  mentionAnalyses,
   engines,
   mentions,
   projects,
@@ -243,6 +246,190 @@ describe('POST /tasks/sweep', () => {
     });
 
     expect(response.statusCode).toBe(503);
+  });
+});
+
+describe('POST /tasks/analyse', () => {
+  const analyseTask = (responseId: number, retryCount = 0) => ({
+    method: 'POST' as const,
+    url: '/tasks/analyse',
+    headers: { [RETRY_COUNT_HEADER]: String(retryCount) },
+    payload: { responseId, analysisVersion: ANALYSIS_VERSION },
+  });
+  const analysisOf = async (id: number) =>
+    (await t.db.select().from(analyses).where(eq(analyses.responseId, id)))[0];
+  /** An answer the parser has already read. */
+  async function parsedAnswer(): Promise<number> {
+    const id = await insertAnswer();
+    await worker().inject(task(id));
+    return id;
+  }
+
+  it('reads the answer with the model and answers 200', async () => {
+    const id = await parsedAnswer();
+
+    const response = await worker({ analyser: createFakeAnalyser() }).inject(
+      analyseTask(id),
+    );
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ outcome: 'analysed' });
+    expect(await t.db.select().from(mentionAnalyses)).toHaveLength(1);
+    expect((await analysisOf(id))?.status).toBe('done');
+  });
+
+  it('drops the task when the model stage is off', async () => {
+    const id = await parsedAnswer();
+
+    const response = await worker().inject(analyseTask(id));
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ outcome: 'disabled' });
+    expect(await analysisOf(id)).toBeUndefined();
+  });
+
+  it('answers 400 for a body that is not an analysis task', async () => {
+    const response = await worker({ analyser: createFakeAnalyser() }).inject({
+      method: 'POST',
+      url: '/tasks/analyse',
+      payload: { responseId: 'seven' },
+    });
+
+    expect(response.statusCode).toBe(400);
+  });
+
+  it('answers 500 when the model call fails, so the queue delivers again', async () => {
+    const id = await parsedAnswer();
+    const analyser = createFakeAnalyser({
+      failure: () =>
+        new EngineError('retryable', 'HTTP 503', { httpStatus: 503 }),
+    });
+
+    const response = await worker({ analyser }).inject(analyseTask(id));
+
+    expect(response.statusCode).toBe(500);
+    expect(await analysisOf(id)).toBeUndefined();
+  });
+
+  it('marks the answer failed on the last attempt and answers 200', async () => {
+    const id = await parsedAnswer();
+    const analyser = createFakeAnalyser({
+      failure: () => new EngineError('permanent', 'HTTP 400: bad request'),
+    });
+
+    const response = await worker({ analyser, analyseMaxAttempts: 3 }).inject(
+      analyseTask(id, 2),
+    );
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ outcome: 'failed' });
+    expect(await analysisOf(id)).toMatchObject({
+      status: 'failed',
+      errorMessage: 'HTTP 400: bad request',
+    });
+  });
+
+  it('does not call the model once the daily budget is spent', async () => {
+    const first = await parsedAnswer();
+    const second = await parsedAnswer();
+    const analyser = createFakeAnalyser({ costUsd: 1 });
+    const app = worker({ analyser, analysisDailyBudgetUsd: 1 });
+
+    expect((await app.inject(analyseTask(first))).statusCode).toBe(200);
+    expect((await app.inject(analyseTask(second))).statusCode).toBe(500);
+    expect(await analysisOf(second)).toBeUndefined();
+  });
+});
+
+describe('the model stage after a parse', () => {
+  it('enqueues the analysis of an answer once it is parsed', async () => {
+    const id = await insertAnswer();
+    const enqueue = vi.fn().mockResolvedValue(undefined);
+
+    await worker({
+      analyser: createFakeAnalyser(),
+      queue: { enqueue },
+    }).inject(task(id));
+
+    expect(enqueue).toHaveBeenCalledWith(
+      'analyse',
+      { responseId: id, analysisVersion: ANALYSIS_VERSION },
+      { dedupeKey: `analyse-${id}-v${ANALYSIS_VERSION}-p${PARSER_VERSION}` },
+    );
+  });
+
+  it('enqueues nothing when the stage is off, and nothing for a repeated task', async () => {
+    const id = await insertAnswer();
+    const enqueue = vi.fn().mockResolvedValue(undefined);
+
+    await worker({ queue: { enqueue } }).inject(task(id));
+    expect(enqueue).not.toHaveBeenCalled();
+
+    // Already parsed: the second delivery changes nothing and enqueues nothing.
+    await worker({
+      analyser: createFakeAnalyser(),
+      queue: { enqueue },
+    }).inject(task(id));
+    expect(enqueue).not.toHaveBeenCalled();
+  });
+
+  it('still answers 200 for the parse when the analysis cannot be enqueued', async () => {
+    const id = await insertAnswer();
+    const enqueue = vi.fn().mockRejectedValue(new Error('queue down'));
+
+    const response = await worker({
+      analyser: createFakeAnalyser(),
+      queue: { enqueue },
+    }).inject(task(id));
+
+    expect(response.statusCode).toBe(200);
+    expect(await parseStatus(id)).toBe('parsed');
+  });
+
+  it('goes from a parse task to a stored reading through the local queue', async () => {
+    const id = await insertAnswer();
+    const analyser = createFakeAnalyser();
+    const queue = createLocalQueue({
+      deliver: async (name, payload, retryCount) =>
+        (
+          await app.inject({
+            method: 'POST',
+            url: `/tasks/${name}`,
+            headers: { [RETRY_COUNT_HEADER]: String(retryCount) },
+            payload: payload as object,
+          })
+        ).statusCode,
+    });
+    const app = worker({ analyser, queue });
+
+    await queue.enqueue('parse', {
+      responseId: id,
+      parserVersion: PARSER_VERSION,
+    });
+    await queue.idle();
+
+    expect(await mentionCount(id)).toBe(1);
+    expect(await t.db.select().from(mentionAnalyses)).toHaveLength(1);
+  });
+
+  it('sweeps parsed answers the stage has not read', async () => {
+    const id = await insertAnswer();
+    await worker().inject(task(id));
+    await t.db
+      .update(responses)
+      .set({ parsedAt: new Date(Date.now() - 60 * 60 * 1000) })
+      .where(eq(responses.id, id));
+    const enqueue = vi.fn().mockResolvedValue(undefined);
+
+    const response = await worker({
+      analyser: createFakeAnalyser(),
+      queue: { enqueue },
+    }).inject({ method: 'POST', url: '/tasks/sweep' });
+
+    expect(response.json()).toMatchObject({
+      enqueued: 0,
+      analysis: { enqueued: 1, failed: 0 },
+    });
   });
 });
 

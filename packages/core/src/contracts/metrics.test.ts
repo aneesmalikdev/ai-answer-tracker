@@ -85,11 +85,17 @@ describe('visibility response', () => {
     mentionRate: { value: 0.25, count: 30, n: 120 },
     averagePosition: { value: 2.4, n: 30 },
     firstPlaceShare: { value: 0.1, count: 9, n: 90 },
+    shareOfVoice: { value: 0.15, count: 30, n: 200 },
+    topThreeRate: { value: 0.8, count: 24, n: 30 },
+    citedRate: { value: 0.2, count: 6, n: 30 },
   };
   const never: VisibilityStats = {
     mentionRate: { value: 0, count: 0, n: 120 },
     averagePosition: { value: null, n: 0 },
     firstPlaceShare: { value: 0, count: 0, n: 90 },
+    shareOfVoice: { value: 0, count: 0, n: 200 },
+    topThreeRate: { value: null, count: 0, n: 0 },
+    citedRate: { value: null, count: 0, n: 0 },
   };
   const example = {
     ...common,

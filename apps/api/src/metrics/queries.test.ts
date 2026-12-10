@@ -233,6 +233,10 @@ describe('visibility', () => {
           mentionRate: rate(4, 7),
           averagePosition: { value: 1, n: 4 },
           firstPlaceShare: rate(4, 5),
+          // 4 of the 6 mentions; always in the top three; never cited.
+          shareOfVoice: rate(4, 6),
+          topThreeRate: rate(4, 4),
+          citedRate: rate(0, 4),
         },
       ],
       [
@@ -241,6 +245,9 @@ describe('visibility', () => {
           mentionRate: rate(2, 7),
           averagePosition: { value: 1.5, n: 2 },
           firstPlaceShare: rate(1, 5),
+          shareOfVoice: rate(2, 6),
+          topThreeRate: rate(2, 2),
+          citedRate: rate(0, 2),
         },
       ],
       [
@@ -250,6 +257,9 @@ describe('visibility', () => {
           mentionRate: rate(0, 7),
           averagePosition: { value: null, n: 0 },
           firstPlaceShare: rate(0, 5),
+          shareOfVoice: rate(0, 6),
+          topThreeRate: rate(0, 0),
+          citedRate: rate(0, 0),
         },
       ],
     ]);

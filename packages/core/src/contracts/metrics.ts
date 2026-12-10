@@ -1,8 +1,14 @@
-// The response bodies of the three metrics routes:
+// The response bodies of the metrics routes:
 //
 //   GET /projects/:id/metrics/visibility
 //   GET /projects/:id/metrics/volatility
 //   GET /projects/:id/metrics/pipeline
+//   GET /projects/:id/metrics/prompts
+//   GET /projects/:id/metrics/engines
+//   GET /projects/:id/metrics/sources
+//   GET /projects/:id/metrics/comentions
+//   GET /projects/:id/metrics/brands/:brandId
+//   GET /projects/:id/metrics/perception
 //
 // The API validates what it sends with these schemas and the dashboard parses
 // what it receives with them.
@@ -20,6 +26,7 @@
 //   the answers are hours apart, one from each of the day's runs.
 
 import * as z from 'zod';
+import { StrengthSchema } from './analysis.ts';
 import { EngineIdSchema } from './engine.ts';
 
 const Id = z.int().positive();
@@ -79,8 +86,8 @@ export const PercentilesSchema = z
 export type Percentiles = z.infer<typeof PercentilesSchema>;
 
 /**
- * The query string of all three routes. Both days are inclusive. Leave one out
- * for no limit on that side.
+ * The query string of every metrics route. Both days are inclusive. Leave one
+ * out for no limit on that side.
  */
 export const MetricsQuerySchema = z.object({
   from: Day.optional(),
@@ -134,6 +141,23 @@ export const VisibilityStatsSchema = z.object({
    * n = answers that mention at least one tracked brand.
    */
   firstPlaceShare: RateSchema,
+  /**
+   * Share of voice. count = answers that mention the brand; n = the mentions
+   * of all tracked brands in the slice. An answer that names three brands adds
+   * three to n, so the shares of all brands add up to 1.
+   */
+  shareOfVoice: RateSchema,
+  /**
+   * Top-three rate. count = answers where the brand's position is 3 or
+   * better; n = answers that mention the brand.
+   */
+  topThreeRate: RateSchema,
+  /**
+   * Cited rate. count = answers that mention the brand and also cite a page
+   * on the brand's own domain (`mentions.cited`); n = answers that mention
+   * the brand.
+   */
+  citedRate: RateSchema,
 });
 export type VisibilityStats = z.infer<typeof VisibilityStatsSchema>;
 
@@ -238,3 +262,412 @@ export const PipelineResponseSchema = z.object({
   parseDelayMs: PercentilesSchema,
 });
 export type PipelineResponse = z.infer<typeof PipelineResponseSchema>;
+
+// --- /metrics/prompts ----------------------------------------------------
+
+/** A brand as the lists below name it. */
+export const BrandRefSchema = z.object({ brandId: Id, name: z.string() });
+export type BrandRef = z.infer<typeof BrandRefSchema>;
+
+/** One brand in the answers to one prompt. */
+export const PromptCellSchema = z.object({
+  brandId: Id,
+  /** count = answers to the prompt that mention the brand; n = answers to the prompt. */
+  mentionRate: RateSchema,
+  /** The mean of `mentions.position`. n = answers to the prompt that mention the brand. */
+  averagePosition: MeanSchema,
+  /** Answers to the prompt where the brand has position 1. */
+  firstPlace: Count,
+});
+export type PromptCell = z.infer<typeof PromptCellSchema>;
+
+/**
+ * The brand × prompt matrix. A prompt's "leader" is the brand named in the
+ * most of its answers. Two brands with the same count: the one with the lower
+ * average position leads, then the one whose name sorts first. A prompt whose
+ * answers name no tracked brand has no leader.
+ */
+export const PromptsResponseSchema = z.object({
+  ...common,
+  /**
+   * Every brand of the project, the most mentioned first, in the order of
+   * `/metrics/visibility`. The columns of the matrix.
+   */
+  brands: z.array(BrandRefSchema),
+  /** Every prompt that has answers in the range, by prompt id. The rows. */
+  prompts: z.array(
+    z.object({
+      promptId: Id,
+      text: z.string(),
+      /** Answers to the prompt, all engines. */
+      answers: Count,
+      /** The mean number of tracked brands an answer names. n = answers. */
+      brandsPerAnswer: MeanSchema,
+      leader: BrandRefSchema.extend({ mentionRate: RateSchema }).nullable(),
+      /** One entry per brand in `brands`, in that order. */
+      cells: z.array(PromptCellSchema),
+      /**
+       * One entry per engine in `engines`: its answers to the prompt, and the
+       * leader among those answers alone.
+       */
+      byEngine: z.array(
+        z.object({
+          engineId: EngineIdSchema,
+          answers: Count,
+          leaderBrandId: Id.nullable(),
+        }),
+      ),
+    }),
+  ),
+});
+export type PromptsResponse = z.infer<typeof PromptsResponseSchema>;
+
+// --- /metrics/engines ----------------------------------------------------
+
+/** What one engine's answers look like. */
+export const EngineProfileSchema = z.object({
+  engineId: EngineIdSchema,
+  answers: Count,
+  /** The mean number of tracked brands an answer names. n = answers. */
+  brandsPerAnswer: MeanSchema,
+  /** The mean number of cited sources per answer. n = answers. */
+  citationsPerAnswer: MeanSchema,
+  /** count = answers with at least one citation; n = answers. */
+  citedAnswerRate: RateSchema,
+  /**
+   * count = citations on a tracked brand's own domain; n = all citations of
+   * the engine's answers.
+   */
+  ownSiteCitationRate: RateSchema,
+  /** The mean length of `answer_text` in characters. n = answers. */
+  answerLength: MeanSchema,
+  /** The mean of `search_calls`. n = answers that report a search count. */
+  searchCalls: MeanSchema,
+});
+export type EngineProfile = z.infer<typeof EngineProfileSchema>;
+
+/**
+ * How alike two engines answer. A "pair" is two answers to the same prompt in
+ * the same run with the same sample number, one from each engine: the same
+ * question at the same moment.
+ */
+export const EngineAgreementSchema = z.object({
+  engines: z.tuple([EngineIdSchema, EngineIdSchema]),
+  /**
+   * The mean Jaccard similarity of the two answers' mentioned-brand sets.
+   * 1 = always the same brands. Two answers that both name no brand count as
+   * 1. n = pairs.
+   */
+  setSimilarity: MeanSchema,
+  /**
+   * count = pairs whose two answers name the same first brand, or both name
+   * none; n = pairs.
+   */
+  sameFirstBrand: RateSchema,
+});
+export type EngineAgreement = z.infer<typeof EngineAgreementSchema>;
+
+export const EnginesResponseSchema = z.object({
+  ...common,
+  /** One entry per engine in `engines`. */
+  byEngine: z.array(EngineProfileSchema),
+  /**
+   * One entry per pair of engines in `engines`, each pair once: first with
+   * second, first with third, and so on.
+   */
+  agreement: z.array(EngineAgreementSchema),
+});
+export type EnginesResponse = z.infer<typeof EnginesResponseSchema>;
+
+// --- /metrics/sources ----------------------------------------------------
+
+/**
+ * What kind of site a cited domain is.
+ * - `tracked_brand`: the domain of a brand the project tracks.
+ * - `community`: forums and social sites, where the text is written by users.
+ * - `video`: video sites.
+ * - `reviews`: software review sites and product directories.
+ * - `other`: everything else. Most blogs and news sites land here.
+ *
+ * The API holds a short hand-written list of well-known domains for the three
+ * middle kinds. A tracked brand's domain is always `tracked_brand`.
+ */
+export const SOURCE_KINDS = [
+  'tracked_brand',
+  'community',
+  'video',
+  'reviews',
+  'other',
+] as const;
+export const SourceKindSchema = z.enum(SOURCE_KINDS);
+export type SourceKind = z.infer<typeof SourceKindSchema>;
+
+/**
+ * The query string of `/metrics/sources`: the date range, and optionally one
+ * brand. With `brandId`, only the answers that mention that brand count.
+ */
+export const SourcesQuerySchema = MetricsQuerySchema.extend({
+  brandId: z.coerce.number().int().positive().optional(),
+});
+export type SourcesQuery = z.infer<typeof SourcesQuerySchema>;
+
+/** How many cited domains `/metrics/sources` lists. */
+export const SOURCE_DOMAIN_LIMIT = 50;
+
+/**
+ * What the engines cite. A "citation" is one `citations` row: one source of
+ * one answer. The "domain" is the registrable domain of its URL.
+ */
+export const SourcesResponseSchema = z.object({
+  ...common,
+  /** The brand the answers were narrowed to, or null for every answer. */
+  brand: BrandRefSchema.nullable(),
+  /** The answers the numbers below are measured on. */
+  answers: Count,
+  /** count = answers with at least one citation; n = `answers`. */
+  citedAnswers: RateSchema,
+  /** All citations of those answers. */
+  citations: Count,
+  /** count = citations on a tracked brand's own domain; n = `citations`. */
+  ownSite: RateSchema,
+  /** One entry per kind in SOURCE_KINDS, in that order. They add up to `citations`. */
+  kinds: z.array(z.object({ kind: SourceKindSchema, citations: Count })),
+  /**
+   * The domains cited by the most answers, at most SOURCE_DOMAIN_LIMIT, the
+   * most cited first.
+   */
+  domains: z.array(
+    z.object({
+      domain: z.string(),
+      kind: SourceKindSchema,
+      /** The tracked brand that owns the domain, or null. */
+      brandId: Id.nullable(),
+      /** Citations of this domain. One answer can cite a domain several times. */
+      citations: Count,
+      /** count = answers that cite the domain at least once; n = `answers`. */
+      answers: RateSchema,
+      /** One entry per engine in `engines`: its answers that cite the domain. */
+      byEngine: z.array(z.object({ engineId: EngineIdSchema, answers: Count })),
+    }),
+  ),
+});
+export type SourcesResponse = z.infer<typeof SourcesResponseSchema>;
+
+// --- /metrics/comentions -------------------------------------------------
+
+/** Which brands the answers name together. */
+export const CoMentionsResponseSchema = z.object({
+  ...common,
+  /**
+   * Every brand of the project with the answers that mention it, the most
+   * mentioned first, in the order of `/metrics/visibility`.
+   */
+  brands: z.array(BrandRefSchema.extend({ answers: Count })),
+  /**
+   * Every pair of brands that at least one answer names together, the most
+   * frequent pair first.
+   */
+  pairs: z.array(
+    z.object({
+      /** The two brand ids, the lower one first. */
+      brandIds: z.tuple([Id, Id]),
+      /** Answers that mention both brands. */
+      together: Count,
+      /**
+       * count = `together`; n = answers that mention at least one of the two.
+       * 1 = the two brands are never named apart.
+       */
+      similarity: RateSchema,
+    }),
+  ),
+});
+export type CoMentionsResponse = z.infer<typeof CoMentionsResponseSchema>;
+
+// --- /metrics/brands/:brandId --------------------------------------------
+
+/** How many other brands `together` lists, and how many example mentions. */
+export const BRAND_TOGETHER_LIMIT = 8;
+export const BRAND_EXAMPLE_LIMIT = 6;
+
+/** Everything the page of one brand shows. */
+export const BrandDetailResponseSchema = z.object({
+  ...common,
+  brand: BrandRefSchema.extend({
+    domain: z.string().nullable(),
+    aliases: z.array(z.string()),
+  }),
+  /**
+   * The brand's place among the project's brands by answers that mention it:
+   * 1 plus the number of brands mentioned in more answers, so brands with the
+   * same count share a place. Null when no answer mentions the brand. `of` is
+   * the number of brands in the project.
+   */
+  rank: z.object({ place: z.int().positive().nullable(), of: Count }),
+  /** All engines, the whole range. */
+  overall: VisibilityStatsSchema,
+  /** The whole range, one entry per engine in `engines`. */
+  byEngine: z.array(VisibilityStatsSchema.extend({ engineId: EngineIdSchema })),
+  /** One entry per day in the range that has answers, oldest first. */
+  byDay: z.array(
+    VisibilityStatsSchema.extend({
+      day: Day,
+      /** Answers of that day, all engines. */
+      answers: Count,
+      /**
+       * One entry per engine in `engines`. count = that engine's answers of
+       * the day that mention the brand; n = that engine's answers of the day.
+       */
+      byEngine: z.array(
+        z.object({ engineId: EngineIdSchema, mentionRate: RateSchema }),
+      ),
+    }),
+  ),
+  /**
+   * How often the brand was named first, second, and so on: one entry per
+   * position from 1 to the lowest place it ever had, including positions it
+   * never had. Empty when no answer mentions the brand.
+   */
+  positions: z.array(
+    z.object({ position: z.int().positive(), answers: Count }),
+  ),
+  /**
+   * Every prompt that has answers in the range, the brand's best prompt
+   * first: by mention rate, then by average position.
+   */
+  prompts: z.array(
+    PromptCellSchema.omit({ brandId: true }).extend({
+      promptId: Id,
+      text: z.string(),
+      /** The prompt's leader, as in `/metrics/prompts`. Null when it has none. */
+      leaderBrandId: Id.nullable(),
+    }),
+  ),
+  /**
+   * The other brands named most often in the same answers, at most
+   * BRAND_TOGETHER_LIMIT. count = answers that mention both; n = answers that
+   * mention this brand.
+   */
+  together: z.array(BrandRefSchema.extend({ rate: RateSchema })),
+  /** The newest answers that mention the brand, at most BRAND_EXAMPLE_LIMIT. */
+  examples: z.array(
+    z.object({
+      /** `responses.id`, for the link to the answer. */
+      responseId: Id,
+      engineId: EngineIdSchema,
+      promptId: Id,
+      day: Day,
+      position: z.int().positive(),
+      /** The sentence that holds the first mention. */
+      snippet: z.string(),
+    }),
+  ),
+});
+export type BrandDetailResponse = z.infer<typeof BrandDetailResponseSchema>;
+
+// --- /metrics/perception -------------------------------------------------
+
+/**
+ * How the model stage read a set of mentions: one `mention_analyses` row per
+ * mention it has read. Everything here is a language model's reading of the
+ * answers, not a measurement; contracts/analysis.ts defines each value.
+ */
+export const PerceptionStatsSchema = z.object({
+  /** Mentions in the slice, read by the model stage or not. */
+  mentions: Count,
+  /** Mentions the model stage has read: the sample size of every number below. */
+  analysed: Count,
+  /** How many of the read mentions got each sentiment. They add up to `analysed`. */
+  sentiment: z.object({
+    positive: Count,
+    neutral: Count,
+    mixed: Count,
+    negative: Count,
+  }),
+  /** How many of the read mentions got each role. They add up to `analysed`. */
+  roles: z.object({
+    top_pick: Count,
+    recommended: Count,
+    mentioned: Count,
+    cautioned: Count,
+  }),
+  /**
+   * Net sentiment: positive minus negative, divided by `analysed`. Between -1
+   * and 1. n = `analysed`.
+   */
+  netSentiment: MeanSchema,
+  /** count = mentions read as `top_pick` or `recommended`; n = `analysed`. */
+  recommendedRate: RateSchema,
+});
+export type PerceptionStats = z.infer<typeof PerceptionStatsSchema>;
+
+/** The most `bestFor` phrases listed for one brand. */
+export const BEST_FOR_LIMIT = 5;
+/** The most untracked products listed. */
+export const OTHER_PRODUCT_LIMIT = 50;
+
+export const PerceptionResponseSchema = z.object({
+  ...common,
+  /** count = answers the model stage has read; n = answers. */
+  coverage: RateSchema,
+  /** The model stage itself, over the answers in the range. */
+  stage: z.object({
+    /** Answers it has read. */
+    analysed: Count,
+    /** Answers it gave up on after the last attempt. */
+    failed: Count,
+    /** Answers it has not finished with. With `analysed` and `failed`, all answers. */
+    waiting: Count,
+    /** The model ids the providers reported, most used first. */
+    models: z.array(z.string()),
+    /** The time one model call took, in milliseconds. n = read answers that have it. */
+    latencyMs: PercentilesSchema,
+    /**
+     * Estimated cost of reading 1,000 answers in US dollars. n = read answers
+     * with a known cost; a model with no price has none.
+     */
+    costPer1000Usd: MeanSchema,
+  }),
+  /** Every mention of every tracked brand. */
+  overall: PerceptionStatsSchema,
+  /** One entry per brand of the project, most mentioned first, as in visibility. */
+  brands: z.array(
+    z.object({
+      brandId: Id,
+      name: z.string(),
+      overall: PerceptionStatsSchema,
+      /** One entry per engine in `engines`. */
+      byEngine: z.array(
+        PerceptionStatsSchema.extend({ engineId: EngineIdSchema }),
+      ),
+      /**
+       * What the answers praise the brand for, most frequent first.
+       * `mentions` = read mentions that carry the strength; compare it with
+       * `overall.analysed`.
+       */
+      strengths: z.array(
+        z.object({ strength: StrengthSchema, mentions: Count }),
+      ),
+      /**
+       * The most frequent "best for" phrases, compared without regard to
+       * capitals, at most BEST_FOR_LIMIT. `mentions` = read mentions with the phrase.
+       */
+      bestFor: z.array(z.object({ phrase: z.string(), mentions: Count })),
+    }),
+  ),
+  /**
+   * Products the answers name that the project does not track, most named
+   * first, at most OTHER_PRODUCT_LIMIT. Spellings that differ only in
+   * capitals, spaces, or punctuation are one product.
+   */
+  others: z.array(
+    z.object({
+      /** The most common spelling. */
+      name: z.string(),
+      /** count = read answers that name it; n = read answers. */
+      answers: RateSchema,
+      /** One entry per engine in `engines`: read answers of that engine that name it. */
+      byEngine: z.array(z.object({ engineId: EngineIdSchema, answers: Count })),
+    }),
+  ),
+});
+export type PerceptionResponse = z.infer<typeof PerceptionResponseSchema>;

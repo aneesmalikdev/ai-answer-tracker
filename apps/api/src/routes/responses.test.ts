@@ -4,11 +4,14 @@ import {
   ResponseListSchema,
 } from '@tracker/core';
 import {
+  analyses,
   brands,
   callAttempts,
   citations,
   engines,
+  mentionAnalyses,
   mentions,
+  otherProducts,
   projects,
   prompts,
   responses,
@@ -385,6 +388,69 @@ describe('GET /responses/:id', () => {
         title: null,
         brandId: ids.brand,
       },
+    ]);
+  });
+
+  it("adds the model stage's reading once the stage has read the answer", async () => {
+    const before = ResponseDetailSchema.parse(
+      (await app.inject(`/responses/${ids.answered}`)).json(),
+    );
+    expect(before.analysis).toBeNull();
+    expect(before.otherProducts).toEqual([]);
+    expect(before.mentions.map((m) => m.reading)).toEqual([null, null]);
+
+    await t.db.insert(analyses).values({
+      responseId: ids.answered,
+      status: 'done',
+      analysisVersion: 1,
+      provider: 'fake',
+      model: 'reader-1',
+      analysedAt: new Date('2026-12-02T23:02:00Z'),
+    });
+    await t.db.insert(mentionAnalyses).values({
+      responseId: ids.answered,
+      brandId: ids.brand,
+      sentiment: 'positive',
+      role: 'top_pick',
+      strengths: ['price'],
+      bestFor: 'small teams',
+      evidence: 'Acme is the usual pick',
+    });
+    await t.db.insert(otherProducts).values([
+      {
+        responseId: ids.answered,
+        position: 2,
+        name: 'Nimbus',
+        nameKey: 'nimbus',
+      },
+      {
+        responseId: ids.answered,
+        position: 1,
+        name: 'Tidewater',
+        nameKey: 'tidewater',
+      },
+    ]);
+
+    const body = ResponseDetailSchema.parse(
+      (await app.inject(`/responses/${ids.answered}`)).json(),
+    );
+    expect(body.analysis).toEqual({
+      status: 'done',
+      analysisVersion: 1,
+      model: 'reader-1',
+      analysedAt: '2026-12-02T23:02:00.000Z',
+    });
+    expect(body.otherProducts).toEqual(['Tidewater', 'Nimbus']);
+    expect(body.mentions.map((m) => m.reading)).toEqual([
+      {
+        sentiment: 'positive',
+        role: 'top_pick',
+        strengths: ['price'],
+        bestFor: 'small teams',
+        evidence: 'Acme is the usual pick',
+      },
+      // Globex has no reading yet.
+      null,
     ]);
   });
 

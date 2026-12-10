@@ -14,7 +14,8 @@
     "db:migrate": "pnpm --filter @tracker/db migrate",
     "seed": "pnpm --filter @tracker/core seed",
     "collect": "pnpm --filter @tracker/core collect",
-    "parse:backfill": "pnpm --filter @tracker/core parse:backfill"
+    "parse:backfill": "pnpm --filter @tracker/core parse:backfill",
+    "analyse:backfill": "pnpm --filter @tracker/core analyse:backfill"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

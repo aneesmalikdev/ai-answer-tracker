@@ -11,6 +11,7 @@
 // Times are UTC strings as `Date.prototype.toISOString()` writes them.
 
 import * as z from 'zod';
+import { MentionAnalysisSchema } from './analysis.ts';
 import { EngineIdSchema } from './engine.ts';
 import { EngineRefSchema } from './metrics.ts';
 
@@ -126,6 +127,11 @@ export const ResponseMentionSchema = z.object({
   snippet: z.string(),
   /** True when one of the citations is on the brand's own domain. */
   cited: z.boolean(),
+  /**
+   * How the model stage read this mention: a `mention_analyses` row. Null
+   * until the stage has read the answer, and when the stage is off.
+   */
+  reading: MentionAnalysisSchema.omit({ brandId: true }).nullable(),
 });
 export type ResponseMention = z.infer<typeof ResponseMentionSchema>;
 
@@ -174,5 +180,23 @@ export const ResponseDetailSchema = ResponseSummarySchema.extend({
   mentions: z.array(ResponseMentionSchema),
   /** The cited sources, ordered by position. Empty until the answer is parsed. */
   citations: z.array(ResponseCitationSchema),
+  /**
+   * The model stage's record for this answer: an `analyses` row. Null while
+   * the answer waits for the stage, and when the stage is off.
+   */
+  analysis: z
+    .object({
+      status: z.enum(['done', 'failed']),
+      analysisVersion: z.int().positive(),
+      /** The model id the provider reported. Null when the call never answered. */
+      model: z.string().nullable(),
+      analysedAt: Timestamp,
+    })
+    .nullable(),
+  /**
+   * Products the answer names that the project does not track, as the model
+   * stage listed them, in the order they appear. Empty until it has read the answer.
+   */
+  otherProducts: z.array(z.string()),
 });
 export type ResponseDetail = z.infer<typeof ResponseDetailSchema>;

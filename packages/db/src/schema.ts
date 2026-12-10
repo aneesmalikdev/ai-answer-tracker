@@ -32,6 +32,14 @@ export const RESPONSE_STATUSES = [
   'failed',
 ] as const;
 export const PARSE_STATUSES = ['none', 'queued', 'parsed', 'failed'] as const;
+export const ANALYSIS_STATUSES = ['done', 'failed'] as const;
+export const SENTIMENTS = ['positive', 'neutral', 'mixed', 'negative'] as const;
+export const MENTION_ROLES = [
+  'top_pick',
+  'recommended',
+  'mentioned',
+  'cautioned',
+] as const;
 export const ATTEMPT_OUTCOMES = [
   'ok',
   'retryable_error',
@@ -44,6 +52,7 @@ export type RunStatus = (typeof RUN_STATUSES)[number];
 export type ResponseStatus = (typeof RESPONSE_STATUSES)[number];
 export type ParseStatus = (typeof PARSE_STATUSES)[number];
 export type AttemptOutcome = (typeof ATTEMPT_OUTCOMES)[number];
+export type AnalysisStatus = (typeof ANALYSIS_STATUSES)[number];
 
 /** `bigint generated always as identity primary key` */
 const id = () =>
@@ -238,6 +247,75 @@ export const citations = pgTable(
   ],
 );
 
+// One row per answer the model stage has finished with. No row: still waiting.
+export const analyses = pgTable('analyses', {
+  responseId: bigint('response_id', { mode: 'number' })
+    .primaryKey()
+    .references(() => responses.id, { onDelete: 'cascade' }),
+  status: text('status', { enum: ANALYSIS_STATUSES }).notNull(),
+  // The ANALYSIS_VERSION that produced it.
+  analysisVersion: integer('analysis_version').notNull(),
+  provider: text('provider').notNull(),
+  // The model id the provider reports.
+  model: text('model'),
+  inputTokens: integer('input_tokens'),
+  outputTokens: integer('output_tokens'),
+  // Null when the price is not known.
+  costUsd: numeric('cost_usd', { precision: 10, scale: 6, mode: 'number' }),
+  latencyMs: integer('latency_ms'),
+  errorMessage: text('error_message'),
+  analysedAt: timestamptz('analysed_at').notNull().defaultNow(),
+});
+
+// How one answer speaks about one tracked brand it names.
+export const mentionAnalyses = pgTable(
+  'mention_analyses',
+  {
+    id: id(),
+    responseId: bigint('response_id', { mode: 'number' })
+      .notNull()
+      .references(() => responses.id, { onDelete: 'cascade' }),
+    brandId: bigint('brand_id', { mode: 'number' })
+      .notNull()
+      .references(() => brands.id, { onDelete: 'cascade' }),
+    sentiment: text('sentiment', { enum: SENTIMENTS }).notNull(),
+    role: text('role', { enum: MENTION_ROLES }).notNull(),
+    // Values from STRENGTHS in @tracker/core, checked before the insert.
+    strengths: text('strengths').array().notNull().default([]),
+    bestFor: text('best_for'),
+    // A quote from the answer. Null when none was found in it.
+    evidence: text('evidence'),
+  },
+  (t) => [
+    unique('mention_analyses_response_id_brand_id_key').on(
+      t.responseId,
+      t.brandId,
+    ),
+  ],
+);
+
+// A product the answer names that the project does not track.
+export const otherProducts = pgTable(
+  'other_products',
+  {
+    id: id(),
+    responseId: bigint('response_id', { mode: 'number' })
+      .notNull()
+      .references(() => responses.id, { onDelete: 'cascade' }),
+    // Its place in the model's list, starting at 1.
+    position: smallint('position').notNull(),
+    name: text('name').notNull(),
+    // Lower case, letters and digits only: one key per product.
+    nameKey: text('name_key').notNull(),
+  },
+  (t) => [
+    unique('other_products_response_id_name_key_key').on(
+      t.responseId,
+      t.nameKey,
+    ),
+  ],
+);
+
 // Row types: what a select returns, and what an insert accepts. They end in
 // `Row` so that none of them hides a global such as `Response`.
 export type ProjectRow = typeof projects.$inferSelect;
@@ -258,3 +336,9 @@ export type MentionRow = typeof mentions.$inferSelect;
 export type NewMentionRow = typeof mentions.$inferInsert;
 export type CitationRow = typeof citations.$inferSelect;
 export type NewCitationRow = typeof citations.$inferInsert;
+export type AnalysisRow = typeof analyses.$inferSelect;
+export type NewAnalysisRow = typeof analyses.$inferInsert;
+export type MentionAnalysisRow = typeof mentionAnalyses.$inferSelect;
+export type NewMentionAnalysisRow = typeof mentionAnalyses.$inferInsert;
+export type OtherProductRow = typeof otherProducts.$inferSelect;
+export type NewOtherProductRow = typeof otherProducts.$inferInsert;

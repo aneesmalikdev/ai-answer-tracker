@@ -1,102 +1,37 @@
-// The numbers behind the three metrics routes. All the SQL of the metrics is
-// in this file; contracts/metrics.ts in @tracker/core defines every number.
+// The numbers behind /metrics/visibility, /metrics/volatility, and
+// /metrics/pipeline. contracts/metrics.ts in @tracker/core defines every
+// number; shared.ts says what an answer and a day are. breakdowns.ts and
+// sources.ts hold the other metrics routes.
 //
-// Words used below, as in the contract:
-// - An "answer" is a `responses` row with status `ok` that has been parsed.
-//   An answer still waiting for the parser has no mentions yet, and counting
-//   it would look like an answer that names no brand.
-// - A "day" is the UTC date of the answer's run slot.
-// - A "group" is every answer of one day to one prompt from one engine.
+// A "group" is every answer of one day to one prompt from one engine.
 //
 // SQL does the counting where a count is enough. The volatility numbers
 // compare the answers of a group pair by pair, which is plain code over one
 // row per answer.
 
-import {
-  ENGINE_IDS,
-  type EngineId,
-  type EngineRef,
-  type Mean,
-  type MetricsQuery,
-  type Percentiles,
-  type PipelineResponse,
-  type PipelineStats,
-  type Rate,
-  type VisibilityResponse,
-  type VisibilityStats,
-  type VolatilityResponse,
-  type VolatilityStats,
-} from '@tracker/core';
-import { brands, engines, prompts, type Database } from '@tracker/db';
-import { asc, eq, sql, type SQL } from 'drizzle-orm';
-
-const rate = (count: number, n: number): Rate => ({
-  value: n === 0 ? null : count / n,
-  count,
-  n,
-});
-const mean = (sum: number, n: number): Mean => ({
-  value: n === 0 ? null : sum / n,
-  n,
-});
-
-/** The run's slot as a UTC day, `YYYY-MM-DD`. Every query names runs `r`. */
-const DAY = sql`to_char(r.slot at time zone 'UTC', 'YYYY-MM-DD')`;
-
-/** The project and the days asked for: both days included, by the run's slot. */
-function scope(projectId: number, query: MetricsQuery): SQL {
-  const parts = [sql`r.project_id = ${projectId}`];
-  if (query.from) {
-    parts.push(sql`r.slot >= ${`${query.from}T00:00:00Z`}::timestamptz`);
-  }
-  if (query.to) {
-    parts.push(
-      sql`r.slot < ${`${query.to}T00:00:00Z`}::timestamptz + interval '1 day'`,
-    );
-  }
-  return sql.join(parts, sql` and `);
-}
-
-/** An answer that counts: the call succeeded and the parser has read it. */
-const PARSED_ANSWER = sql`a.status = 'ok' and a.parse_status = 'parsed'`;
-
-type Common = Pick<
+import type {
+  MetricsQuery,
+  Percentiles,
+  PipelineResponse,
+  PipelineStats,
   VisibilityResponse,
-  'projectId' | 'range' | 'generatedAt' | 'engines'
->;
+  VisibilityStats,
+  VolatilityResponse,
+  VolatilityStats,
+} from '@tracker/core';
+import { brands, prompts, type Database } from '@tracker/db';
+import { asc, eq, sql } from 'drizzle-orm';
+import {
+  common,
+  DAY,
+  jaccard,
+  mean,
+  PARSED_ANSWER,
+  rate,
+  scope,
+} from './shared.ts';
 
-/** The fields every metrics response starts with. */
-async function common(
-  db: Database,
-  projectId: number,
-  query: MetricsQuery,
-): Promise<Common> {
-  const engineRows = await db
-    .select({ id: engines.id, label: engines.label, model: engines.model })
-    .from(engines);
-  const engineRefs: EngineRef[] = engineRows
-    // engines.id holds only these ids.
-    .map((row) => ({ ...row, id: row.id as EngineId }))
-    .sort((a, b) => ENGINE_IDS.indexOf(a.id) - ENGINE_IDS.indexOf(b.id));
-
-  const { rows } = await db.execute<{
-    first_day: string | null;
-    last_day: string | null;
-  }>(sql`
-    select min(${DAY}) as first_day, max(${DAY}) as last_day
-    from responses a join runs r on r.id = a.run_id
-    where ${scope(projectId, query)} and a.status = 'ok'
-  `);
-  return {
-    projectId,
-    range: {
-      firstDay: rows[0]?.first_day ?? null,
-      lastDay: rows[0]?.last_day ?? null,
-    },
-    generatedAt: new Date().toISOString(),
-    engines: engineRefs,
-  };
-}
+export { jaccard };
 
 // --- Visibility ----------------------------------------------------------
 
@@ -116,6 +51,8 @@ interface MentionCell extends Record<string, unknown> {
   mentioned: number;
   position_sum: number;
   first_place: number;
+  top_three: number;
+  cited: number;
 }
 
 export async function visibility(
@@ -139,7 +76,9 @@ export async function visibility(
       select m.brand_id::int as brand_id, ${DAY} as day, a.engine_id,
         count(*)::int as mentioned,
         sum(m.position)::int as position_sum,
-        count(*) filter (where m.position = 1)::int as first_place
+        count(*) filter (where m.position = 1)::int as first_place,
+        count(*) filter (where m.position <= 3)::int as top_three,
+        count(*) filter (where m.cited)::int as cited
       from mentions m
         join responses a on a.id = m.response_id
         join runs r on r.id = a.run_id
@@ -167,16 +106,27 @@ export async function visibility(
     let mentioned = 0;
     let positionSum = 0;
     let firstPlace = 0;
+    let topThree = 0;
+    let cited = 0;
+    // The mentions of every brand in the slice: what a share of voice is of.
+    let allMentions = 0;
     for (const cell of mentionCells.rows) {
-      if (cell.brand_id !== brandId || !keep(cell)) continue;
+      if (!keep(cell)) continue;
+      allMentions += cell.mentioned;
+      if (cell.brand_id !== brandId) continue;
       mentioned += cell.mentioned;
       positionSum += cell.position_sum;
       firstPlace += cell.first_place;
+      topThree += cell.top_three;
+      cited += cell.cited;
     }
     return {
       mentionRate: rate(mentioned, answers),
       averagePosition: mean(positionSum, mentioned),
       firstPlaceShare: rate(firstPlace, withMention),
+      shareOfVoice: rate(mentioned, allMentions),
+      topThreeRate: rate(topThree, mentioned),
+      citedRate: rate(cited, mentioned),
     };
   };
 
@@ -243,14 +193,6 @@ interface Group {
  */
 const groupKey = (answer: AnswerBrands) =>
   `${answer.day}|${answer.prompt_id}|${answer.engine_id}`;
-
-/** Shared brands divided by all brands of the two answers; 1 when both name none. */
-export function jaccard(a: readonly number[], b: readonly number[]): number {
-  if (a.length === 0 && b.length === 0) return 1;
-  const inB = new Set(b);
-  const shared = a.filter((id) => inB.has(id)).length;
-  return shared / (a.length + b.length - shared);
-}
 
 function compare(
   answers: AnswerBrands[],

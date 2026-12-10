@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Sets up the tracker on Google Cloud: Cloud SQL, Secret Manager, the API as a
 # public Cloud Run service, the collector as a Cloud Run job that Cloud
-# Scheduler starts every 6 hours, the parsing pipeline (a Cloud Tasks queue,
+# Scheduler starts every 6 hours, the parsing pipeline (two Cloud Tasks queues,
 # the worker as a private Cloud Run service, and a sweeper), and the dashboard
 # as a second public Cloud Run service.
 #
@@ -18,13 +18,22 @@
 #   infra/setup.sh migrate     # applies the SQL migrations, as a Cloud Run job
 #   infra/setup.sh seed        # loads seed/*.json, as a Cloud Run job
 #   infra/setup.sh api         # deploys the public API
-#   infra/setup.sh queue       # the Cloud Tasks queue for parse tasks
+#   infra/setup.sh queue       # the Cloud Tasks queues: parse, and analyse for the model stage
 #   infra/setup.sh worker      # deploys the private worker that parses answers
 #   infra/setup.sh collector   # deploys the collector job (live: it spends money)
 #   infra/setup.sh schedule    # starts the collector at $SCHEDULE
 #   infra/setup.sh sweeper     # calls the worker's sweep every 10 minutes
 #   infra/setup.sh web         # deploys the public dashboard
 #   infra/setup.sh backfill    # parses stored answers again, after a parser change
+#   infra/setup.sh analyse     # sends stored answers to the model stage
+#
+# The model stage (a language model reads each parsed answer) is off until
+# ANALYSIS_PROVIDER and ANALYSIS_MODEL are set. To turn it on:
+#
+#   export ANALYSIS_PROVIDER=gemini ANALYSIS_MODEL=<model id>
+#   infra/setup.sh secrets accounts queue worker analyse
+#
+# A paid model spends money: set ANALYSIS_DAILY_BUDGET_USD with it.
 #
 # Every step can run again: it creates what is missing and updates the rest.
 # To deploy a new commit, after committing it:
@@ -59,6 +68,20 @@ SCHEDULE="${SCHEDULE:-0 */6 * * *}"
 
 # gcloud reads the project from this variable, so no command needs --project.
 export CLOUDSDK_CORE_PROJECT="$PROJECT_ID"
+
+# The model stage. Leave ANALYSIS_PROVIDER unset to keep what the worker has;
+# `off` turns the stage off. `gemini` uses the Gemini key; `openrouter` has
+# its own. The queue sends ANALYSE_PER_SECOND tasks a second at most: 0.2 is
+# 12 a minute, under the 20 a minute OpenRouter gives a free model. Raise it
+# for a paid model.
+ANALYSIS_PROVIDER="${ANALYSIS_PROVIDER:-}"
+ANALYSIS_MODEL="${ANALYSIS_MODEL:-}"
+ANALYSIS_DAILY_BUDGET_USD="${ANALYSIS_DAILY_BUDGET_USD:-}"
+ANALYSE_PER_SECOND="${ANALYSE_PER_SECOND:-0.2}"
+ANALYSE_QUEUE=analyse
+# 30 deliveries, waiting 30 seconds to an hour between them: about 23 hours,
+# so a task outlasts a free model's daily limit.
+ANALYSE_MAX_ATTEMPTS=30
 
 # The parse queue's limits. The worker gets PARSE_MAX_ATTEMPTS, so it knows a
 # task's last delivery.
@@ -95,6 +118,26 @@ key_variable() {
     *) die "unknown engine: $1" ;;
   esac
 }
+
+# True when this run sets the model stage up with a provider.
+analysis_on() {
+  [[ -n "$ANALYSIS_PROVIDER" && "$ANALYSIS_PROVIDER" != off ]]
+}
+
+# The environment variable that holds the model stage's API key.
+analysis_key_variable() {
+  case "$ANALYSIS_PROVIDER" in
+    gemini) echo GEMINI_API_KEY ;;
+    openrouter) echo OPENROUTER_API_KEY ;;
+    *) die "ANALYSIS_PROVIDER must be gemini, openrouter, or off" ;;
+  esac
+}
+
+# Checked once, here: a wrong value must not get as far as a gcloud command.
+case "$ANALYSIS_PROVIDER" in
+  '' | off | gemini | openrouter) ;;
+  *) die "ANALYSIS_PROVIDER must be gemini, openrouter, or off" ;;
+esac
 
 # Each secret is named after its variable: OPENAI_API_KEY is openai-api-key.
 secret_name() {
@@ -220,6 +263,17 @@ step_secrets() {
       echo "Skipped $name. Leave $engine out of ENGINES until it has a value."
     fi
   done
+
+  # The model stage's key, when it is not one of the engines' keys.
+  if analysis_on; then
+    name="$(secret_name "$(analysis_key_variable)")"
+    ensure_secret "$name"
+    if ! has_value "$name"; then
+      read -rsp "Paste the $ANALYSIS_PROVIDER API key for $name, or press Enter to skip: " value
+      echo
+      [[ -z "$value" ]] || store_secret "$name" "$value"
+    fi
+  fi
 }
 
 step_accounts() {
@@ -248,6 +302,10 @@ step_accounts() {
     grant_secret "$(secret_name "$(key_variable "$engine")")" \
       "$(account collector)"
   done
+  # The worker calls the model stage's provider, and gets that one key.
+  if analysis_on; then
+    grant_secret "$(secret_name "$(analysis_key_variable)")" "$(account worker)"
+  fi
   # The collector and the worker create tasks that sign in as the tasks
   # account, which needs this role on that account.
   for workload in collector worker; do
@@ -310,17 +368,17 @@ step_seed() {
   run_once seed "packages/core/src/cli/seed.ts${SEED_PRUNE:+,--prune}"
 }
 
-step_backfill() {
-  # Sends every answer the current parser version has not parsed through the
-  # queue again. Run it after deploying a worker with a higher PARSER_VERSION.
-  # It runs as the collector's account, which may read the database and add
-  # tasks; it gets no provider key.
+# Runs one of the two backfill commands as a Cloud Run job, under the
+# collector's account, which may read the database and add tasks. It gets no
+# provider key: the worker does the work.
+backfill_job() {
+  local job="$1" script="$2"
   require_image "$IMAGE"
   local worker
   worker="$(worker_url)"
   [[ -n "$worker" ]] || die "deploy the worker first"
 
-  gcloud run jobs deploy tracker-backfill \
+  gcloud run jobs deploy "$job" \
     --image="$IMAGE" \
     --region="$REGION" \
     --service-account="$(account collector)" \
@@ -328,10 +386,24 @@ step_backfill() {
     --set-secrets=DATABASE_URL=database-url:latest \
     --set-env-vars="$(queue_env "$worker")" \
     --command=node \
-    --args=packages/core/src/cli/parse-backfill.ts \
+    --args="$script" \
     --max-retries=0 \
     --task-timeout=10m
-  gcloud run jobs execute tracker-backfill --region="$REGION" --wait
+  gcloud run jobs execute "$job" --region="$REGION" --wait
+}
+
+step_backfill() {
+  # Sends every answer the current parser version has not parsed through the
+  # queue again. Run it after deploying a worker with a higher PARSER_VERSION.
+  backfill_job tracker-backfill packages/core/src/cli/parse-backfill.ts
+}
+
+step_analyse() {
+  # Sends every parsed answer the model stage has not read with the current
+  # ANALYSIS_VERSION through its queue: after turning the stage on, after
+  # raising ANALYSIS_VERSION, and after a parse backfill has finished. The
+  # queue is slow, so the readings arrive over minutes or hours.
+  backfill_job tracker-analyse-backfill packages/core/src/cli/analyse-backfill.ts
 }
 
 step_api() {
@@ -365,34 +437,54 @@ step_queue() {
     --max-backoff=300s \
     --max-concurrent-dispatches=5
 
-  # Only the collector and the worker's sweeper may add tasks.
-  local workload
-  for workload in collector worker; do
-    gcloud tasks queues add-iam-policy-binding "$PARSE_QUEUE" \
-      --location="$REGION" \
-      --member="serviceAccount:$(account "$workload")" \
-      --role=roles/cloudtasks.enqueuer >/dev/null
+  # The model stage's queue is slow on purpose: a provider's rate limit, not
+  # the worker, decides how fast answers can be read. A failed task waits
+  # longer each time, up to an hour, so a daily limit is waited out.
+  verb=create
+  gcloud tasks queues describe "$ANALYSE_QUEUE" --location="$REGION" \
+    >/dev/null 2>&1 && verb=update
+  gcloud tasks queues "$verb" "$ANALYSE_QUEUE" \
+    --location="$REGION" \
+    --max-attempts="$ANALYSE_MAX_ATTEMPTS" \
+    --min-backoff=30s \
+    --max-backoff=3600s \
+    --max-doublings=7 \
+    --max-dispatches-per-second="$ANALYSE_PER_SECOND" \
+    --max-concurrent-dispatches=2
+
+  # Only the collector (and the backfill jobs, which run as it) and the
+  # worker may add tasks.
+  local workload queue
+  for queue in "$PARSE_QUEUE" "$ANALYSE_QUEUE"; do
+    for workload in collector worker; do
+      gcloud tasks queues add-iam-policy-binding "$queue" \
+        --location="$REGION" \
+        --member="serviceAccount:$(account "$workload")" \
+        --role=roles/cloudtasks.enqueuer >/dev/null
+    done
   done
 }
 
 step_worker() {
   require_image "$IMAGE"
   # Private: a request needs an identity token of an account with the invoker
-  # role, and only the tasks account has it. One instance and 5 requests at
-  # once, the queue's own limit, which also keeps the worker to a few database
-  # connections.
+  # role, and only the tasks account has it. One instance and 8 requests at
+  # once: the two queues' limits together (5 and 2) and the sweeper, which
+  # also keeps the worker to a few database connections.
+  # --update-secrets, not --set-secrets: the model stage's key, set below on
+  # an earlier run, stays.
   gcloud run deploy tracker-worker \
     --image="$IMAGE" \
     --region="$REGION" \
     --service-account="$(account worker)" \
     --add-cloudsql-instances="$CONNECTION_NAME" \
-    --set-secrets=DATABASE_URL=database-url:latest \
+    --update-secrets=DATABASE_URL=database-url:latest \
     --command=node \
     --args=apps/worker/src/main.ts \
     --no-allow-unauthenticated \
     --min-instances=0 \
     --max-instances=1 \
-    --concurrency=5 \
+    --concurrency=8 \
     --cpu=1 \
     --memory=512Mi
 
@@ -405,7 +497,23 @@ step_worker() {
   # its own URL, which exists only after the first deploy.
   gcloud run services update tracker-worker \
     --region="$REGION" \
-    --update-env-vars="PARSE_MAX_ATTEMPTS=$PARSE_MAX_ATTEMPTS,$(queue_env "$(worker_url)")"
+    --update-env-vars="PARSE_MAX_ATTEMPTS=$PARSE_MAX_ATTEMPTS,ANALYSE_MAX_ATTEMPTS=$ANALYSE_MAX_ATTEMPTS,$(queue_env "$(worker_url)")"
+
+  # The model stage. With ANALYSIS_PROVIDER unset, the worker keeps the
+  # settings it has.
+  if [[ "$ANALYSIS_PROVIDER" == off ]]; then
+    gcloud run services update tracker-worker \
+      --region="$REGION" \
+      --remove-env-vars=ANALYSIS_PROVIDER,ANALYSIS_MODEL,ANALYSIS_DAILY_BUDGET_USD
+  elif analysis_on; then
+    [[ -n "$ANALYSIS_MODEL" ]] || die "set ANALYSIS_MODEL with ANALYSIS_PROVIDER"
+    local variable
+    variable="$(analysis_key_variable)"
+    gcloud run services update tracker-worker \
+      --region="$REGION" \
+      --update-env-vars="ANALYSIS_PROVIDER=$ANALYSIS_PROVIDER,ANALYSIS_MODEL=$ANALYSIS_MODEL,ANALYSIS_DAILY_BUDGET_USD=$ANALYSIS_DAILY_BUDGET_USD" \
+      --update-secrets="$variable=$(secret_name "$variable"):latest"
+  fi
 }
 
 step_collector() {
@@ -521,7 +629,7 @@ step_web() {
 #
 # psql asks for the password, which is in the database-url secret.
 
-STEPS="apis registry database secrets accounts image migrate seed api queue worker collector schedule sweeper web backfill"
+STEPS="apis registry database secrets accounts image migrate seed api queue worker collector schedule sweeper web backfill analyse"
 
 [[ $# -gt 0 ]] || die "give one or more steps, in order: $STEPS"
 # Check every name before running anything.
