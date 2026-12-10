@@ -16,12 +16,14 @@ Run from the repository root. Needs Node.js 24 or newer (CI runs 26), pnpm 12, a
 - `pnpm test packages/db/src/migrate.test.ts` runs one file.
 - `pnpm lint` runs ESLint and the Prettier check. `pnpm exec prettier --write <path>` formats your files.
 - `pnpm typecheck` runs `tsc` in every package.
-- `pnpm --filter @tracker/api dev` starts an app. Local ports: api 4000, worker 4001, web 3000.
+- `pnpm --filter @tracker/api dev` starts an app. Local ports: api 4000, worker 4001, web 3000. The dashboard needs the API running.
+- `pnpm --filter @tracker/web build` builds the dashboard. It is the only package with a build step.
 
 ## Layout
 
-- `apps/api` and `apps/worker` are Fastify services. `apps/web` is a placeholder until the dashboard is scaffolded. Next.js then needs `transpilePackages: ['@tracker/core']` in its config and `allowImportingTsExtensions` in its `tsconfig.json`, because `@tracker/core` is TypeScript source.
-- `Dockerfile` builds one image for every workload. `infra/setup.sh <step>` holds every `gcloud` command; only Anees runs it.
+- `apps/api` and `apps/worker` are Fastify services.
+- `apps/web` is the dashboard: Next.js (App Router), Tailwind CSS, shadcn/ui components in `src/components/ui`, and Recharts. Its server components read everything from the API through `src/lib/api.ts`; it has no database access. It imports only `@tracker/core` (the contracts). Next.js has changed since most examples were written: read the guide in `apps/web/node_modules/next/dist/docs/` before changing how a page fetches, caches, or handles errors.
+- `Dockerfile` builds one image for every workload but the dashboard, which has `apps/web/Dockerfile`. `infra/setup.sh <step>` holds every `gcloud` command; only Anees runs it.
 - `packages/db` holds the SQL migrations, the Drizzle schema, `createDb()`, and the test helper.
 - `packages/core/src/contracts` holds the shared types and zod schemas. `@tracker/core` exports exactly this folder.
 - `packages/core/src/<engines|collector|queue|parser>/index.ts` and `src/prices.ts` are mapped to `@tracker/core/<name>`.
@@ -30,7 +32,8 @@ Run from the repository root. Needs Node.js 24 or newer (CI runs 26), pnpm 12, a
 
 Node.js runs the `.ts` files as they are. There is no build step and no `dist`.
 
-- A relative import names the file with its extension: `import { x } from './x.ts'`.
+- A relative import names the file with its extension: `import { x } from './x.ts'`. In `apps/web`, imports inside the app use the `@/` alias (`@/lib/format`), which Next.js resolves.
+- Everything `apps/web` uses is a development dependency, because `next build` bundles it. A production dependency there would be installed into the other workloads' image.
 - Import types with `import type`, or `import { type X }`.
 - No enums, namespaces, or constructor parameter properties.
 - Ids are JavaScript numbers. In raw SQL, `count(*)`, `sum()`, and `avg()` come back from `pg` as strings, so cast them: `::int`, `::float8`.

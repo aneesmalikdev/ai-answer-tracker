@@ -2,5 +2,24 @@
   "name": "@tracker/web",
   "version": "0.0.0",
   "private": true,
-  "description": "Placeholder. The dashboard session scaffolds Next.js in this folder."
+  "type": "module",
+  "scripts": {
+    "dev": "next dev --port 3000",
+    "build": "next build",
+    "typecheck": "next typegen && tsc"
+  },
+  "devDependencies": {
+    "@tailwindcss/turbopack": "^4.3.5",
+    "@tracker/core": "workspace:*",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "cn": "^0.5.2",
+    "next": "^16.5.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "recharts": "^3.11.3",
+    "shadcn": "^4.24.1",
+    "tailwindcss": "^4.3.5",
+    "zod": "^4.6.7"
+  }
 }

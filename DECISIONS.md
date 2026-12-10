@@ -433,3 +433,57 @@ Built in one step. The GCP part is written and not yet run.
 - **The Cloud Tasks client is imported only when `TASKS_LOCATION` is set,** because it is large and tests never need it.
 - **The worker is a private Cloud Run service.** Cloud Tasks and the sweeper's scheduler job sign in as one account, `tracker-tasks`, the only one with the invoker role. The collector and the worker may add tasks to the queue and may act as that account, and nothing else.
 - **Queue: 5 attempts, 10 seconds to 5 minutes between them, 5 at once.** The worker runs one instance with 5 requests at once, which also keeps its database connections few on the smallest Cloud SQL tier.
+
+### Phase 2 on GCP, 10 December 2026
+
+- **The first sweep, at 10:40 UTC, enqueued the 60 answers collected before the worker existed, and the worker parsed them all in 52.5 seconds:** 269 mentions and 473 citations. 56 of the 60 answers name a tracked brand.
+- **The worker answers 403 to a request with no identity token,** on `/tasks/sweep` and on `/health` alike.
+- **The `image` step must run after the commit.** Run before it, it refuses to build, and the steps after it then point Cloud Run at an image tag that does not exist. That left the collector job unable to start until the image was pushed.
+
+## Phase 3: the metrics API and the read routes (10 December 2026)
+
+### The metrics (`apps/api/src/metrics/queries.ts`)
+
+- **Every metric counts only answers that are `ok` and `parsed`.** An answer waiting for the parser would otherwise count as naming no brand and pull every rate down. The pipeline numbers count every finished call instead.
+- **The SQL returns counts and sums; JavaScript divides.** A rate is then always `count / n` with both numbers at hand, and a slice with no answers gives `null` with `n = 0`, never a division by zero.
+- **Visibility is two grouped queries,** answers per day and engine, and mentions per brand, day, and engine. The totals for a brand, an engine, or a day are added up from those rows. Rejected: one query per slice, which reads the same rows three times.
+- **Volatility reads one row per answer with its brand ids in order, and compares the answers in JavaScript.** Jaccard similarity over every pair inside a group is awkward in SQL and the groups are small.
+- **A group is one run, one prompt, and one engine, as the contract says.** With one sample per run no group has two answers, so the volatility numbers are empty on the deployed data. **Open:** group by UTC day instead, which gives four answers per group at four runs a day. That changes the wording of `contracts/metrics.ts`, so it waits for a decision.
+- **The pipeline numbers are one query with `grouping sets`,** which returns a row per engine and one for all engines together. Percentiles come from `percentile_cont`.
+- **Responses are cached in memory for five minutes, per metric, project, and date range,** and sent with `cache-control: public, max-age=300`. The API runs on one instance, so one map is enough.
+- **The tests insert a small data set and check every number by hand:** 7 parsed answers over two days, one group that disagrees, two that agree, one answer not parsed, one failed call, and a second project that must not be counted.
+
+### The read routes (`apps/api/src/routes/projects.ts`)
+
+- **`GET /projects`, `GET /projects/:id/brands`, and `GET /projects/:id/prompts` are built; the write routes of the same contract are not.** The dashboard needs the project and its list of prompts. Nothing needs a write route before release: the seed file adds brands and prompts.
+- **A list for a project that does not exist is a 404,** so an empty list always means "none yet".
+
+## Phase 3: the dashboard (10 December 2026)
+
+### How it is built
+
+- **Next.js 16 (App Router) with server components only, apart from the chart.** Each page fetches from the API on the server and sends HTML. There is no client-side state.
+- **The dashboard has no database access and imports only the contracts.** It parses every API body with the same zod schema the API tests use, so a body that drifts from the contract fails loudly on the page that reads it.
+- **Each fetch is kept for five minutes (`next: { revalidate: 300 }`).** The API allows 120 requests a minute per client, and every visitor reaches it through the dashboard's one address. `robots.txt` keeps crawlers off `/responses`, which has one page per answer.
+- **`connection()` runs before every fetch.** Without it `next build` would call the API to prerender the pages, and the image would hold that day's numbers.
+- **No `loading.tsx`.** With one, Next.js starts the response before the page knows whether the prompt or the answer exists, and a missing one is sent with status 200.
+- **The theme follows the system setting, with no switch.** Nothing is stored, and no script has to run before the first paint.
+- **The system font, not a web font.** No font file to download, at build or in the browser.
+- **shadcn/ui supplies the table and card components,** copied into `src/components/ui` by its CLI. The colours in `globals.css` are this project's own.
+
+### What the pages show
+
+- **Every percentage is printed with its counts ("12 of 19"),** and on the first page each one links to the list of answers it was counted from.
+- **The headline is the disagreement rate when any question was repeated, and the most-named brand otherwise.** The sentence says what was measured and on how many answers, and makes no claim beyond that.
+- **The brand by engine table shades each cell in one hue, darker for a higher rate.** The text keeps its own colour, so the shade is never the only carrier of the number.
+- **The chart draws the five most-named brands.** Fifteen lines cannot be told apart. The five colours were checked for colour-blind separation in both themes, and the same numbers are under the chart as a table.
+- **The prompt page is a table of first brands with no colour coding.** Fifteen brands have no fifteen distinguishable colours. Each row and each column says how many different answers it holds.
+- **An answer is shown as the provider returned it, markdown marks included,** with the tracked brands marked. Rejected for now: rendering the markdown, which needs a renderer that is safe on text from a third party.
+- **The highlighter repeats the parser's matching rules** (`src/lib/highlight.ts`) instead of importing the parser, because the parser's package entry also loads the database client.
+
+### Deploying it
+
+- **The dashboard has its own image (`apps/web/Dockerfile`),** because it is the only workload with a build step. `next build` writes a self-contained server (`output: 'standalone'`), and the image holds only that.
+- **Everything the dashboard uses is a development dependency.** `pnpm fetch --prod` puts every production dependency of the workspace into the other image, and Next.js and React added about 400 MB to it. The build bundles them, so nothing needs them at run time.
+- **`infra/setup.sh web` deploys it as a public Cloud Run service under an account with no roles.** It holds no secret. The `image` step now builds and pushes both images.
+- **CI builds the dashboard** after the tests.

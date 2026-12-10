@@ -2,6 +2,8 @@ import rateLimit from '@fastify/rate-limit';
 import type { Database } from '@tracker/db';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { notFoundBody, registerErrorHandlers } from './errors.ts';
+import { metricsRoutes } from './routes/metrics.ts';
+import { projectRoutes } from './routes/projects.ts';
 import { responseRoutes } from './routes/responses.ts';
 
 /** Requests per minute that one client may make, on every route but /health. */
@@ -13,6 +15,8 @@ export interface AppOptions {
   /** The value write routes expect in `x-admin-key`. Unset, they refuse every call. */
   adminKey?: string;
   rateLimitPerMinute?: number;
+  /** How long a metrics response is served from memory. Tests set 0. */
+  metricsCacheSeconds?: number;
 }
 
 /**
@@ -47,7 +51,9 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   app.get('/health', { config: { rateLimit: false } }, async () => ({
     status: 'ok',
   }));
+  projectRoutes(app, opts.db);
   responseRoutes(app, opts.db);
+  metricsRoutes(app, opts.db, { cacheSeconds: opts.metricsCacheSeconds });
 
   return app;
 }

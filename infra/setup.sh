@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Sets up the tracker on Google Cloud: Cloud SQL, Secret Manager, the API as a
 # public Cloud Run service, the collector as a Cloud Run job that Cloud
-# Scheduler starts every 6 hours, and the parsing pipeline: a Cloud Tasks
-# queue, the worker as a private Cloud Run service, and a sweeper.
+# Scheduler starts every 6 hours, the parsing pipeline (a Cloud Tasks queue,
+# the worker as a private Cloud Run service, and a sweeper), and the dashboard
+# as a second public Cloud Run service.
 #
 # Most steps create resources that cost money. Run them one at a time, in this
 # order, from a clean checkout of the commit to deploy:
@@ -13,7 +14,7 @@
 #   infra/setup.sh database    # Cloud SQL instance, database, user, database-url secret
 #   infra/setup.sh secrets     # admin key, and asks for each provider's API key
 #   infra/setup.sh accounts    # one service account per workload, with its roles
-#   infra/setup.sh image       # builds the image of HEAD and pushes it
+#   infra/setup.sh image       # builds the two images of HEAD and pushes them
 #   infra/setup.sh migrate     # applies the SQL migrations, as a Cloud Run job
 #   infra/setup.sh seed        # loads seed/*.json, as a Cloud Run job
 #   infra/setup.sh api         # deploys the public API
@@ -21,11 +22,11 @@
 #   infra/setup.sh worker      # deploys the private worker that parses answers
 #   infra/setup.sh collector   # deploys the collector job (live: it spends money)
 #   infra/setup.sh schedule    # starts the collector at $SCHEDULE
+#   infra/setup.sh sweeper     # calls the worker's sweep every 10 minutes
+#   infra/setup.sh web         # deploys the public dashboard
 #
 # Every step can run again: it creates what is missing and updates the rest.
-#   infra/setup.sh sweeper     # calls the worker's sweep every 10 minutes
-#
-# To deploy a new commit: image, migrate, api, worker, collector.
+# To deploy a new commit: image, migrate, api, worker, collector, web.
 #
 # Needs gcloud, logged in as a project owner, and Docker.
 #
@@ -61,7 +62,10 @@ PARSE_MAX_ATTEMPTS=5
 INSTANCE=tracker-db
 CONNECTION_NAME="$PROJECT_ID:$REGION:$INSTANCE"
 REPOSITORY="$REGION-docker.pkg.dev/$PROJECT_ID/tracker"
-IMAGE="$REPOSITORY/app:${IMAGE_TAG:-$(git rev-parse --short HEAD)}"
+IMAGE_TAG="${IMAGE_TAG:-$(git rev-parse --short HEAD)}"
+IMAGE="$REPOSITORY/app:$IMAGE_TAG"
+# The dashboard has its own image, because it is built with `next build`.
+WEB_IMAGE="$REPOSITORY/web:$IMAGE_TAG"
 
 die() {
   echo "setup.sh: $*" >&2
@@ -69,7 +73,7 @@ die() {
 }
 
 # The service account of one workload: api, collector, migrate, scheduler,
-# worker, or tasks. `tasks` is who Cloud Tasks and the sweeper sign in as when
+# worker, tasks, or web. `tasks` is who Cloud Tasks and the sweeper sign in as when
 # they call the worker.
 account() {
   echo "tracker-$1@$PROJECT_ID.iam.gserviceaccount.com"
@@ -214,7 +218,8 @@ step_secrets() {
 
 step_accounts() {
   local workload
-  for workload in api collector migrate scheduler worker tasks; do
+  # The web account gets no role at all: the dashboard only calls the public API.
+  for workload in api collector migrate scheduler worker tasks web; do
     gcloud iam service-accounts describe "$(account "$workload")" \
       >/dev/null 2>&1 ||
       gcloud iam service-accounts create "tracker-$workload" \
@@ -257,7 +262,9 @@ step_image() {
   # Cloud Run runs linux/amd64 images.
   docker build --platform linux/amd64 -t "$IMAGE" .
   docker push "$IMAGE"
-  echo "Pushed $IMAGE"
+  docker build --platform linux/amd64 -f apps/web/Dockerfile -t "$WEB_IMAGE" .
+  docker push "$WEB_IMAGE"
+  echo "Pushed $IMAGE and $WEB_IMAGE"
 }
 
 # Deploys a one-off Cloud Run job that runs a CLI against Cloud SQL as the
@@ -440,6 +447,26 @@ step_sweeper() {
     --oidc-token-audience="$worker"
 }
 
+step_web() {
+  # Public, like the API. It holds no secret and has no database access: it
+  # reads everything from the API's public routes.
+  local api
+  api="$(gcloud run services describe tracker-api --region="$REGION" \
+    --format='value(status.url)' 2>/dev/null || true)"
+  [[ -n "$api" ]] || die "deploy the api first"
+
+  gcloud run deploy tracker-web \
+    --image="$WEB_IMAGE" \
+    --region="$REGION" \
+    --service-account="$(account web)" \
+    --set-env-vars="API_URL=$api,PROJECT_SLUG=$PROJECT_SLUG" \
+    --no-invoker-iam-check \
+    --min-instances=0 \
+    --max-instances=2 \
+    --cpu=1 \
+    --memory=512Mi
+}
+
 # To query Cloud SQL from this machine, use the Cloud SQL Auth Proxy
 # (https://docs.cloud.google.com/sql/docs/postgres/sql-proxy). It signs in
 # with `gcloud auth application-default login`:
@@ -450,10 +477,10 @@ step_sweeper() {
 # psql asks for the password, which is in the database-url secret.
 
 case "${1:-}" in
-  apis | registry | database | secrets | accounts | image | migrate | seed | api | queue | worker | collector | schedule | sweeper)
+  apis | registry | database | secrets | accounts | image | migrate | seed | api | queue | worker | collector | schedule | sweeper | web)
     "step_$1"
     ;;
   *)
-    die "give one step: apis, registry, database, secrets, accounts, image, migrate, seed, api, queue, worker, collector, schedule, or sweeper"
+    die "give one step: apis, registry, database, secrets, accounts, image, migrate, seed, api, queue, worker, collector, schedule, sweeper, or web"
     ;;
 esac

@@ -1,2 +1,5 @@
 # Written by pnpm.
 pnpm-lock.yaml
+# Written by Next.js.
+**/.next/
+next-env.d.ts

@@ -5,9 +5,15 @@ import prettier from 'eslint-config-prettier/flat';
 import tseslint from 'typescript-eslint';
 
 export default defineConfig([
-  globalIgnores(['**/dist/', '**/coverage/', '**/.next/']),
+  globalIgnores([
+    '**/dist/',
+    '**/coverage/',
+    '**/.next/',
+    // Written by Next.js.
+    '**/next-env.d.ts',
+  ]),
   {
-    files: ['**/*.{js,ts}'],
+    files: ['**/*.{js,ts,tsx}'],
     extends: [js.configs.recommended, tseslint.configs.recommended],
     rules: {
       // Node.js runs the source files as they are. An import of './x.js' passes

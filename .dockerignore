@@ -8,6 +8,11 @@ project-plan.md
 node_modules/
 **/node_modules/
 
+# Built inside the image instead.
+**/.next/
+next-env.d.ts
+apps/web/AGENTS.md
+
 # Not needed to run the app.
 .git/
 .github/

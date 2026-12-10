@@ -6,6 +6,10 @@ dist/
 coverage/
 .vitest/
 .next/
+# Written by `next dev`, `next build`, and `next typegen`.
+next-env.d.ts
+# Written by `next dev` on every start, for coding agents.
+apps/web/AGENTS.md
 
 # Secrets live in .env. Only the empty template is committed.
 .env
