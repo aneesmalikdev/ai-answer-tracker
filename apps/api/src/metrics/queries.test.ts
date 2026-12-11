@@ -15,6 +15,7 @@ import {
   runs,
 } from '@tracker/db';
 import { createTestDatabase, type TestDatabase } from '@tracker/db/testing';
+import { sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../app.ts';
@@ -429,6 +430,26 @@ describe('pipeline', () => {
     const result = await pipeline(t.db, projectId, {});
 
     expect(result.parseDelayMs).toEqual({ p50: 2000, p95: 2000, n: 7 });
+  });
+
+  it('measures that wait to the first parse, not to a later one', async () => {
+    // Every answer was parsed again an hour later, for a new brand.
+    await t.db.execute(sql`
+      update responses
+      set first_parsed_at = parsed_at, parsed_at = parsed_at + interval '1 hour'
+      where parsed_at is not null
+    `);
+    try {
+      const result = await pipeline(t.db, projectId, {});
+
+      expect(result.parseDelayMs).toEqual({ p50: 2000, p95: 2000, n: 7 });
+    } finally {
+      await t.db.execute(sql`
+        update responses
+        set parsed_at = first_parsed_at, first_parsed_at = null
+        where first_parsed_at is not null
+      `);
+    }
   });
 });
 

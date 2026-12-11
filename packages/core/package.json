@@ -17,7 +17,8 @@
     "seed": "node --env-file-if-exists=../../.env src/cli/seed.ts",
     "collect": "node --env-file-if-exists=../../.env src/cli/collect.ts",
     "parse:backfill": "node --env-file-if-exists=../../.env src/cli/parse-backfill.ts",
-    "analyse:backfill": "node --env-file-if-exists=../../.env src/cli/analyse-backfill.ts"
+    "analyse:backfill": "node --env-file-if-exists=../../.env src/cli/analyse-backfill.ts",
+    "promote": "node --env-file-if-exists=../../.env src/cli/promote.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.16.0",

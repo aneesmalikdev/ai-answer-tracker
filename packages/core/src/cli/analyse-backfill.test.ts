@@ -2,8 +2,9 @@ import { execFile } from 'node:child_process';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
-import { brands, responses, runs } from '@tracker/db';
+import { brands, mentionAnalyses, responses, runs } from '@tracker/db';
 import { createTestDatabase, type TestDatabase } from '@tracker/db/testing';
+import { eq } from 'drizzle-orm';
 import {
   afterAll,
   beforeAll,
@@ -14,7 +15,7 @@ import {
   vi,
 } from 'vitest';
 import { createFakeAnalyser } from '../analysis/fake.ts';
-import { markAnalysisFailed } from '../analysis/store.ts';
+import { analyseResponse, markAnalysisFailed } from '../analysis/store.ts';
 import { insertProject } from '../collector/testing.ts';
 import { ANALYSIS_VERSION } from '../contracts/analysis.ts';
 import { PARSER_VERSION } from '../contracts/parser.ts';
@@ -22,6 +23,7 @@ import { parseResponse } from '../parser/store.ts';
 import { backfillRound, runAnalyseBackfill } from './analyse-backfill.ts';
 
 let t: TestDatabase;
+let projectId: number;
 let runId: number;
 let promptId: number;
 
@@ -36,6 +38,7 @@ beforeEach(async () => {
     promptCount: 1,
     engineIds: ['openai'],
   });
+  projectId = project.projectId;
   promptId = project.promptIds[0]!;
   const [run] = await t.db
     .insert(runs)
@@ -174,6 +177,80 @@ describe('runAnalyseBackfill', () => {
     );
     expect(outcome.lines[1]).toMatch(/^Never read: the queue accepted 1 tasks/);
     expect(outcome.lines[2]).toMatch(/the queue accepted 0 tasks/);
+  });
+});
+
+describe('runAnalyseBackfill for the readings that miss a brand', () => {
+  const now = new Date('2026-12-11T03:30:00Z');
+
+  it('enqueues only those, under names of the round, and says how many', async () => {
+    await parsedAnswer(); // Never read: the sweeper's.
+    await failedAnswer(); // Failed: the full backfill's.
+    const missing = [await parsedAnswer(), await parsedAnswer()];
+    for (const id of missing) {
+      await analyseResponse(t.db, createFakeAnalyser(), id);
+      await t.db
+        .delete(mentionAnalyses)
+        .where(eq(mentionAnalyses.responseId, id));
+    }
+    const enqueue = vi.fn().mockResolvedValue(undefined);
+
+    const outcome = await runAnalyseBackfill(
+      t.db,
+      { enqueue },
+      { now, batchSize: 1, missingBrandIn: [projectId] },
+    );
+
+    expect(names(enqueue)).toEqual(
+      missing.map((id) => `${plainName(id)}-r20261211033000`),
+    );
+    expect(outcome).toEqual({
+      lines: [
+        'Model stage, to read again (missing a brand): the queue accepted 2 tasks under names of round 20261211033000.',
+      ],
+      error: null,
+      exitCode: 0,
+    });
+  });
+
+  it('says so when nothing waits, and when the queue took nothing', async () => {
+    await parsedAnswer();
+    await failedAnswer();
+    const enqueue = vi.fn().mockRejectedValue(new Error('queue down'));
+
+    expect(
+      await runAnalyseBackfill(
+        t.db,
+        { enqueue },
+        { now, missingBrandIn: [projectId] },
+      ),
+    ).toEqual({
+      lines: ['Model stage: no reading misses a brand.'],
+      error: null,
+      exitCode: 0,
+    });
+    expect(enqueue).not.toHaveBeenCalled();
+
+    const id = await parsedAnswer();
+    await analyseResponse(t.db, createFakeAnalyser(), id);
+    await t.db
+      .delete(mentionAnalyses)
+      .where(eq(mentionAnalyses.responseId, id));
+
+    expect(
+      await runAnalyseBackfill(
+        t.db,
+        { enqueue },
+        { now, missingBrandIn: [projectId] },
+      ),
+    ).toEqual({
+      lines: [
+        'Model stage, to read again (missing a brand): the queue accepted 0 tasks under names of round 20261211033000.',
+      ],
+      error:
+        'Could not be enqueued: 1 task. The next run of `pnpm promote` tries them again. The first error: queue down',
+      exitCode: 1,
+    });
   });
 });
 

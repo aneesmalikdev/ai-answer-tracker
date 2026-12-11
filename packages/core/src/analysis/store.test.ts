@@ -30,6 +30,7 @@ import { createGeminiAnalyser } from './gemini.ts';
 import { ANALYSIS_PRICES } from './prices.ts';
 import {
   analyseResponse,
+  countReadingsMissingBrand,
   failureMessage,
   markAnalysisFailed,
   sweepUnanalysed,
@@ -651,6 +652,111 @@ describe('sweepUnanalysed', () => {
       [incomplete, `${plainName(incomplete)}-r20261210143005`],
     ]);
     expect(result).toMatchObject({ enqueued: 3, outdated: 3, failed: 0 });
+  });
+
+  it('with missingBrandIn, enqueues only finished readings that miss a brand, in those projects', async () => {
+    const analyser = createFakeAnalyser();
+    /** Takes the reading of Summit away, as when the parser found it later. */
+    const loseSummit = (id: number) =>
+      t.db
+        .delete(mentionAnalyses)
+        .where(
+          and(
+            eq(mentionAnalyses.responseId, id),
+            eq(mentionAnalyses.brandId, summitId),
+          ),
+        );
+    const fine = await parsedAnswer();
+    await analyseResponse(t.db, analyser, fine);
+    const neverRead = await parsedAnswer();
+    await age(neverRead);
+    const failed = await parsedAnswer();
+    await markAnalysisFailed(t.db, analyser, failed, 'gave up');
+    const old = await parsedAnswer();
+    await analyseResponse(t.db, analyser, old);
+    await t.db
+      .update(analyses)
+      .set({ analysisVersion: ANALYSIS_VERSION - 1 })
+      .where(eq(analyses.responseId, old));
+    const incomplete = await parsedAnswer();
+    await analyseResponse(t.db, analyser, incomplete);
+    await loseSummit(incomplete);
+    // An older version that also misses a brand: the brand needs its reading.
+    const oldIncomplete = await parsedAnswer();
+    await analyseResponse(t.db, analyser, oldIncomplete);
+    await loseSummit(oldIncomplete);
+    await t.db
+      .update(analyses)
+      .set({ analysisVersion: ANALYSIS_VERSION - 1 })
+      .where(eq(analyses.responseId, oldIncomplete));
+    // The same gap in another project.
+    const other = await insertProject(t.db, {
+      slug: 'other',
+      promptCount: 1,
+      engineIds: ['openai'],
+    });
+    const [otherRun] = await t.db
+      .insert(runs)
+      .values({
+        projectId: other.projectId,
+        slot: new Date('2026-12-10T06:00:00Z'),
+        trigger: 'schedule',
+        status: 'done',
+        samplesPerPrompt: 1,
+      })
+      .returning({ id: runs.id });
+    await t.db
+      .insert(brands)
+      .values({ projectId: other.projectId, name: 'Tidewater' });
+    const theirs = await parsedAnswer({
+      runId: otherRun!.id,
+      promptId: other.promptIds[0]!,
+    });
+    await analyseResponse(t.db, analyser, theirs);
+    await t.db
+      .delete(mentionAnalyses)
+      .where(eq(mentionAnalyses.responseId, theirs));
+    const enqueue = vi.fn().mockResolvedValue(undefined);
+
+    const result = await sweepUnanalysed(
+      t.db,
+      { enqueue },
+      {
+        olderThanMs: 0,
+        // Not looked at: the failed and the older reading stay out.
+        includeOutdated: true,
+        missingBrandIn: [projectId],
+        round: '20261211033000',
+      },
+    );
+
+    expect(enqueuedNames(enqueue)).toEqual([
+      [incomplete, `${plainName(incomplete)}-r20261211033000`],
+      [oldIncomplete, `${plainName(oldIncomplete)}-r20261211033000`],
+    ]);
+    expect(result).toEqual({
+      enqueued: 2,
+      outdated: 2,
+      failed: 0,
+      firstError: null,
+      lastId: oldIncomplete,
+    });
+    expect(await countReadingsMissingBrand(t.db, [projectId])).toBe(2);
+    expect(
+      await countReadingsMissingBrand(t.db, [projectId, other.projectId]),
+    ).toBe(3);
+
+    // No project: nothing.
+    enqueue.mockClear();
+    expect(
+      await sweepUnanalysed(
+        t.db,
+        { enqueue },
+        { olderThanMs: 0, missingBrandIn: [] },
+      ),
+    ).toMatchObject({ enqueued: 0, lastId: null });
+    expect(enqueue).not.toHaveBeenCalled();
+    expect(await countReadingsMissingBrand(t.db, [])).toBe(0);
   });
 
   it('gives a never-read answer the plain name, also in a backfill with a round', async () => {

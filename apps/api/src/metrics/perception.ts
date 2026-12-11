@@ -8,8 +8,10 @@
 // counted, so the parser stays the only source of who is named.
 //
 // The other products were stored against the brand list of the day an answer
-// was read. A product that is tracked now is left out here, by the same key
-// the model stage compares names with.
+// was read. A product that is tracked now is left out here: by the key the
+// model stage compares names with, and when the parser finds a tracked brand
+// in its name. The project's ignored products are left out the same way, by
+// key and by parser match.
 
 import {
   BEST_FOR_LIMIT,
@@ -25,7 +27,8 @@ import {
   type Strength,
 } from '@tracker/core';
 import { nameKey } from '@tracker/core/analysis';
-import { brands, type Database } from '@tracker/db';
+import { parseAnswer } from '@tracker/core/parser';
+import { brands, ignoredProducts, type Database } from '@tracker/db';
 import { asc, eq, sql } from 'drizzle-orm';
 import { common, mean, PARSED_ANSWER, rate, scope } from './shared.ts';
 
@@ -104,16 +107,46 @@ export async function perception(
         on ma.response_id = m.response_id and ma.brand_id = m.brand_id`;
 
   const brandRows = await db
-    .select({ id: brands.id, name: brands.name, aliases: brands.aliases })
+    .select({
+      id: brands.id,
+      name: brands.name,
+      aliases: brands.aliases,
+      caseSensitive: brands.caseSensitive,
+    })
     .from(brands)
     .where(eq(brands.projectId, projectId))
     .orderBy(asc(brands.name));
-  // Every name and alias the project tracks now, as other_products.name_key
-  // spells a name.
-  const trackedKeys = [
-    ...new Set(
-      brandRows.flatMap((brand) => [brand.name, ...brand.aliases].map(nameKey)),
-    ),
+  const ignoredRows = await db
+    .select({ name: ignoredProducts.name, nameKey: ignoredProducts.nameKey })
+    .from(ignoredProducts)
+    .where(eq(ignoredProducts.projectId, projectId));
+  // Names that are no "other product": every tracked brand and every ignored
+  // name, as the parser matches them.
+  const covering = [
+    ...brandRows.map(({ name, aliases, caseSensitive }) => ({
+      name,
+      aliases: [...aliases],
+      caseSensitive,
+    })),
+    ...ignoredRows.map(({ name }) => ({
+      name,
+      aliases: [] as string[],
+      caseSensitive: false,
+    })),
+  ].map((entry, index) => ({ ...entry, id: index + 1, domain: null }));
+  const isCovered = (name: string) =>
+    covering.length > 0 &&
+    parseAnswer({ text: name, citations: [], brands: covering }).mentions
+      .length > 0;
+  // Every name and alias the project tracks now and every ignored name, as
+  // other_products.name_key spells a name.
+  const coveredKeys = [
+    ...new Set([
+      ...brandRows.flatMap((brand) =>
+        [brand.name, ...brand.aliases].map(nameKey),
+      ),
+      ...ignoredRows.map((row) => row.nameKey),
+    ]),
   ];
 
   const [head, cells, strengths, phrases, others, stage, delays] =
@@ -159,7 +192,7 @@ export async function perception(
             join responses a on a.id = o.response_id
             join runs r on r.id = a.run_id
           where ${inScope}
-            and o.name_key <> all(${sql.param(trackedKeys)}::text[])
+            and o.name_key <> all(${sql.param(coveredKeys)}::text[])
         ),
         -- The most common spelling of each product, across every engine.
         spelling as (
@@ -236,6 +269,27 @@ export async function perception(
   }
   const total = (byEngine: Map<string, number>) =>
     [...byEngine.values()].reduce((sum, n) => sum + n, 0);
+  const ranked = [...products]
+    .map(([name, byEngine]) => ({
+      name,
+      answers: rate(total(byEngine), totals.analysed),
+      byEngine: head.engines.map((engine) => ({
+        engineId: engine.id,
+        answers: byEngine.get(engine.id) ?? 0,
+      })),
+    }))
+    .sort(
+      (a, b) =>
+        b.answers.count - a.answers.count || a.name.localeCompare(b.name),
+    );
+  // The parser check is the slow part of this route. It runs down the ranked
+  // list and stops when the list is full, so it reads about as many names as
+  // the response shows, not every product of the date range.
+  const shown: typeof ranked = [];
+  for (const product of ranked) {
+    if (shown.length === OTHER_PRODUCT_LIMIT) break;
+    if (!isCovered(product.name)) shown.push(product);
+  }
 
   return {
     ...head,
@@ -275,19 +329,6 @@ export async function perception(
       // The most mentioned brand first; the sort is stable, so equal counts
       // stay in name order. The same order as the visibility response.
       .sort((a, b) => b.overall.mentions - a.overall.mentions),
-    others: [...products]
-      .map(([name, byEngine]) => ({
-        name,
-        answers: rate(total(byEngine), totals.analysed),
-        byEngine: head.engines.map((engine) => ({
-          engineId: engine.id,
-          answers: byEngine.get(engine.id) ?? 0,
-        })),
-      }))
-      .sort(
-        (a, b) =>
-          b.answers.count - a.answers.count || a.name.localeCompare(b.name),
-      )
-      .slice(0, OTHER_PRODUCT_LIMIT),
+    others: shown,
   };
 }

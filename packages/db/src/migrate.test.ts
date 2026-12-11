@@ -21,10 +21,12 @@ describe('migrations', () => {
       'call_attempts',
       'citations',
       'engines',
+      'ignored_products',
       'mention_analyses',
       'mentions',
       'other_products',
       'projects',
+      'promotions',
       'prompts',
       'responses',
       'runs',
@@ -60,7 +62,7 @@ describe('migrations', () => {
     const fresh = await createTestDatabase();
     try {
       await fresh.pool.query(
-        'drop table other_products, mention_analyses, analyses, citations, mentions, call_attempts, responses, runs, engines, prompts, brands, projects, schema_migrations',
+        'drop table promotions, ignored_products, other_products, mention_analyses, analyses, citations, mentions, call_attempts, responses, runs, engines, prompts, brands, projects, schema_migrations',
       );
       const results = await Promise.all([
         migrate(fresh.pool),

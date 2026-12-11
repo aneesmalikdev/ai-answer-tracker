@@ -85,6 +85,38 @@ export const brands = pgTable(
   (t) => [unique('brands_project_id_name_key').on(t.projectId, t.name)],
 );
 
+// One row per brand the promotion step added: the answers that named the
+// product, out of the answers the step looked at. A brand without a row was
+// added by a person.
+export const promotions = pgTable('promotions', {
+  brandId: bigint('brand_id', { mode: 'number' })
+    .primaryKey()
+    .references(() => brands.id, { onDelete: 'cascade' }),
+  answers: integer('answers').notNull(),
+  sample: integer('sample').notNull(),
+  promotedAt: timestamptz('promoted_at').notNull().defaultNow(),
+});
+
+// Products that are never promoted and never listed as untracked.
+export const ignoredProducts = pgTable(
+  'ignored_products',
+  {
+    id: id(),
+    projectId: bigint('project_id', { mode: 'number' })
+      .notNull()
+      .references(() => projects.id),
+    name: text('name').notNull(),
+    // Lower case, letters and digits only.
+    nameKey: text('name_key').notNull(),
+  },
+  (t) => [
+    unique('ignored_products_project_id_name_key_key').on(
+      t.projectId,
+      t.nameKey,
+    ),
+  ],
+);
+
 export const prompts = pgTable(
   'prompts',
   {
@@ -170,6 +202,8 @@ export const responses = pgTable(
     parserVersion: integer('parser_version'),
     parsedAt: timestamptz('parsed_at'),
     createdAt: timestamptz('created_at').notNull().defaultNow(),
+    // When the parser first read the answer; `parsedAt` moves on a re-parse.
+    firstParsedAt: timestamptz('first_parsed_at'),
   },
   // The idempotency key for one call.
   (t) => [
@@ -340,5 +374,7 @@ export type AnalysisRow = typeof analyses.$inferSelect;
 export type NewAnalysisRow = typeof analyses.$inferInsert;
 export type MentionAnalysisRow = typeof mentionAnalyses.$inferSelect;
 export type NewMentionAnalysisRow = typeof mentionAnalyses.$inferInsert;
+export type PromotionRow = typeof promotions.$inferSelect;
+export type IgnoredProductRow = typeof ignoredProducts.$inferSelect;
 export type OtherProductRow = typeof otherProducts.$inferSelect;
 export type NewOtherProductRow = typeof otherProducts.$inferInsert;

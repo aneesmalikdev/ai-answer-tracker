@@ -30,7 +30,16 @@ export interface BackfillOptions {
   now?: Date;
   /** How many answers one query fetches. */
   batchSize?: number;
+  /**
+   * Only the answers of these projects whose finished reading misses a brand
+   * the parser has found since, and nothing else that waits. `pnpm promote`
+   * runs the backfill this way.
+   */
+  missingBrandIn?: readonly number[];
 }
+
+/** A count of tasks as it is printed: "1 task", "12 tasks". */
+const tasks = (count: number) => `${count} ${count === 1 ? 'task' : 'tasks'}`;
 
 export interface BackfillOutcome {
   /** What the script prints. */
@@ -47,6 +56,8 @@ export interface BackfillOutcome {
  * A never-read answer goes under the plain task name, the one the parse step
  * and the sweeper use, so the sweeper adds no second task for it. An answer
  * that has a reading row goes under a name with this run's round.
+ *
+ * With `missingBrandIn` it enqueues less: see BackfillOptions.
  */
 export async function runAnalyseBackfill(
   db: Database,
@@ -69,6 +80,7 @@ export async function runAnalyseBackfill(
       limit: opts.batchSize ?? 500,
       afterId,
       round,
+      missingBrandIn: opts.missingBrandIn,
     });
     neverRead += batch.enqueued - batch.outdated;
     again += batch.outdated;
@@ -80,15 +92,27 @@ export async function runAnalyseBackfill(
 
   // The queue answers the same for a new task and for a name it already
   // holds or has used in the last 24 hours, so "accepted" is all that is known.
-  const lines = [
-    `Analysis backfill, round ${round}.`,
-    `Never read: the queue accepted ${neverRead} tasks under their plain names. It does not say which of them are new: a name that has a task, or had one in the last 24 hours, adds none.`,
-    `To read again (failed, older version, or missing a brand): the queue accepted ${again} tasks under names of this round.`,
-  ];
+  const lines =
+    opts.missingBrandIn === undefined
+      ? [
+          `Analysis backfill, round ${round}.`,
+          `Never read: the queue accepted ${neverRead} tasks under their plain names. It does not say which of them are new: a name that has a task, or had one in the last 24 hours, adds none.`,
+          `To read again (failed, older version, or missing a brand): the queue accepted ${again} tasks under names of this round.`,
+        ]
+      : again + failed === 0
+        ? ['Model stage: no reading misses a brand.']
+        : [
+            `Model stage, to read again (missing a brand): the queue accepted ${tasks(again)} under names of round ${round}.`,
+          ];
   if (failed === 0) return { lines, error: null, exitCode: 0 };
+  // An answer that misses a brand still does on the next run, which finds it.
+  const retry =
+    opts.missingBrandIn === undefined
+      ? ''
+      : ' The next run of `pnpm promote` tries them again.';
   return {
     lines,
-    error: `Could not be enqueued: ${failed} tasks. The first error: ${firstError ?? 'unknown'}`,
+    error: `Could not be enqueued: ${tasks(failed)}.${retry} The first error: ${firstError ?? 'unknown'}`,
     exitCode: 1,
   };
 }

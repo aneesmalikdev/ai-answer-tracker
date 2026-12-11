@@ -15,7 +15,8 @@
     "seed": "pnpm --filter @tracker/core seed",
     "collect": "pnpm --filter @tracker/core collect",
     "parse:backfill": "pnpm --filter @tracker/core parse:backfill",
-    "analyse:backfill": "pnpm --filter @tracker/core analyse:backfill"
+    "analyse:backfill": "pnpm --filter @tracker/core analyse:backfill",
+    "promote": "pnpm --filter @tracker/core promote"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

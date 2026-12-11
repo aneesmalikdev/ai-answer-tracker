@@ -12,6 +12,18 @@ export {
   analysisCostUsd,
   type AnalysisPrice,
 } from './prices.ts';
+export {
+  promoteProducts,
+  PROMOTE_MAX_FOUND_RATIO,
+  PROMOTE_MAX_PER_RUN,
+  PROMOTE_MIN_ANSWERS,
+  PROMOTE_MIN_SHARE,
+  PROMOTE_WINDOW_DAYS,
+  type BlockedProduct,
+  type PromoteOptions,
+  type PromoteResult,
+  type Promotion,
+} from './promote.ts';
 export { INSTRUCTIONS, REPLY_JSON_SCHEMA, userMessage } from './prompt.ts';
 export {
   analyseResponse,

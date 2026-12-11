@@ -26,6 +26,7 @@
 #   infra/setup.sh web         # deploys the public dashboard
 #   infra/setup.sh backfill    # parses stored answers again, after a parser change
 #   infra/setup.sh analyse     # sends stored answers to the model stage
+#   infra/setup.sh promote     # adds often-named products as brands, now and every day
 #
 # The model stage (a language model reads each parsed answer) is off until
 # the worker has a provider. To turn it on, or to change its model or budget,
@@ -39,12 +40,23 @@
 # changed. A free model needs one too: any amount above 0. The step ends by
 # printing the provider, model and budget the worker has.
 #
+# The promotion job gets the queue settings only while the stage is on. After
+# turning the stage on or off, run the promote step again.
+#
 # Every step can run again: it creates what is missing and updates the rest.
 # To deploy a new commit, after committing it:
 #
-#   infra/setup.sh image migrate api worker collector web
+#   infra/setup.sh image migrate api worker collector web promote
 #
 # With ANALYSIS_PROVIDER not set, this keeps the worker's model stage as it is.
+# Put `seed` after `migrate` when seed/*.json changed, and on the first deploy
+# that has the promote step. The promote step runs the job at once, and only
+# the seed step loads the ignore list (what must never be added) and the
+# file's new brands. Without it the run adds ignored names as brands. A new
+# brand of the file gets its mentions in the stored answers from that run.
+#
+# The promote step does not run the job while its daily trigger is paused:
+# pausing tracker-promote-daily stops both.
 #
 # Several steps run in the order given and stop at the first that fails. A
 # deploy step refuses to run until the image step has pushed this commit.
@@ -68,6 +80,10 @@
 #   https://docs.cloud.google.com/run/docs/execute/jobs-on-schedule
 #   https://docs.cloud.google.com/run/docs/configuring/services/secrets
 #   https://docs.cloud.google.com/run/docs/authenticating/public
+# For the promote step, checked on 11 December 2026:
+#   https://docs.cloud.google.com/scheduler/docs/creating (an edited trigger stays paused)
+#   https://docs.cloud.google.com/sdk/gcloud/reference/run/jobs/deploy
+#   https://docs.cloud.google.com/sdk/gcloud/reference/run/jobs/logs/read
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -83,6 +99,9 @@ SAMPLES="${SAMPLES:-1}"
 # Every 6 hours, on the hour, in UTC. DAILY_BUDGET_USD caps the day's runs
 # together, not each run.
 SCHEDULE="${SCHEDULE:-0 */6 * * *}"
+# The promotion job: once a day in UTC, between two collector runs, when the
+# answers of the midnight run have been parsed and read.
+PROMOTE_SCHEDULE="${PROMOTE_SCHEDULE:-30 3 * * *}"
 
 # gcloud reads the project from this variable, so no command needs --project.
 export CLOUDSDK_CORE_PROJECT="$PROJECT_ID"
@@ -426,7 +445,8 @@ step_accounts() {
       --role=roles/iam.serviceAccountUser >/dev/null
   done
   # The scheduler account gets one role, on the collector job itself, in
-  # step_schedule, because the job must exist first. The same goes for the
+  # step_schedule, because the job must exist first; step_promote gives it
+  # the same role on the promotion job. The same goes for the
   # tasks account and the worker, in step_worker.
 }
 
@@ -476,22 +496,36 @@ step_migrate() {
 
 step_seed() {
   # Seeding again resets the seeded brands' aliases and domains to the file's
-  # values, undoing edits made through the API. Prompts are only added.
-  # With SEED_PRUNE=1 it also deletes the brands the file no longer lists,
-  # with their mentions; run the backfill step afterwards.
+  # values, undoing edits made through the API. Prompts are only added. The
+  # stored answers that concern a brand whose aliases, domain or case setting
+  # changed are parsed again by this run.
+  #
+  # The run fails, and changes nothing, when a promoted brand and a listed
+  # brand match the same words and cannot be made one. Its message names
+  # both; SEED_PRUNE=1 deletes the promoted one.
+  #
+  # With SEED_PRUNE=1 it also deletes the brands a person added that the file
+  # no longer lists, and the promoted brands the file ignores or covers, with
+  # their mentions; run the backfill step afterwards.
   run_once seed "packages/core/src/cli/seed.ts${SEED_PRUNE:+,--prune}"
 }
 
-# Runs one of the two backfill commands as a Cloud Run job, under the
-# collector's account, which may read the database and add tasks. It gets no
-# provider key: the worker does the work. It adds one task at a time and is
+# Deploys a backfill command or the promotion command as a Cloud Run job, under
+# the collector's account, which may read the database and add tasks. It gets
+# no provider key: the worker does the work. It adds one task at a time and is
 # not started again when it is stopped, so it gets an hour.
-backfill_job() {
-  local job="$1" script="$2"
+#
+# With `no-queue` as the third argument the job gets no queue settings, and
+# loses the ones an earlier deploy gave it. Its command then adds no task.
+deploy_backfill_job() {
+  local job="$1" script="$2" env_flag=--clear-env-vars
   require_image "$IMAGE"
-  local worker
-  worker="$(service_url tracker-worker)"
-  [[ -n "$worker" ]] || die "deploy the worker first"
+  if [[ "${3:-}" != no-queue ]]; then
+    local worker
+    worker="$(service_url tracker-worker)"
+    [[ -n "$worker" ]] || die "deploy the worker first"
+    env_flag="--set-env-vars=$(queue_env "$worker")"
+  fi
 
   gcloud run jobs deploy "$job" \
     --image="$IMAGE" \
@@ -499,12 +533,47 @@ backfill_job() {
     --service-account="$(account collector)" \
     --set-cloudsql-instances="$CONNECTION_NAME" \
     --set-secrets=DATABASE_URL=database-url:latest \
-    --set-env-vars="$(queue_env "$worker")" \
+    "$env_flag" \
     --command=node \
     --args="$script" \
     --max-retries=0 \
     --task-timeout=1h
-  gcloud run jobs execute "$job" --region="$REGION" --wait
+}
+
+# Deploys a backfill job, then runs it and waits.
+backfill_job() {
+  deploy_backfill_job "$1" "$2"
+  gcloud run jobs execute "$1" --region="$REGION" --wait
+}
+
+# The checks before a job sends answers to the model stage. With the stage
+# off, the worker answers every task "disabled" and the tasks are used up.
+# Without a daily budget the paid readings have no cap. A worker of an older
+# commit refuses tasks from newer code, so nothing would be read. And a
+# revision that failed to start leaves the one before it serving.
+#
+# Stops at the first check that fails. With `off-is-fine` as the argument a
+# stage that is off is no error: the function returns 1, for a caller that
+# can go on without the queue.
+require_stage() {
+  local settings provider budget image newest serving
+  settings="$(worker_settings)" ||
+    die "could not read the worker service; deploy the worker first"
+  provider="$(worker_setting "$settings" ANALYSIS_PROVIDER)"
+  budget="$(worker_setting "$settings" ANALYSIS_DAILY_BUDGET_USD)"
+  image="$(worker_setting "$settings" image)"
+  newest="$(worker_setting "$settings" newest)"
+  serving="$(worker_setting "$settings" serving)"
+  if [[ -z "$provider" ]]; then
+    [[ "${1:-}" != off-is-fine ]] || return 1
+    die "the worker has no ANALYSIS_PROVIDER, so the model stage is off. Turn it on with the worker step first"
+  fi
+  [[ -n "$budget" ]] ||
+    die "the worker has no ANALYSIS_DAILY_BUDGET_USD, so the model stage has no cap. Export ANALYSIS_PROVIDER, ANALYSIS_MODEL and ANALYSIS_DAILY_BUDGET_USD, then run the worker step first"
+  [[ "$image" == "$IMAGE" ]] ||
+    die "the worker runs ${image:-no image}, and this commit is $IMAGE. Deploy this commit first: infra/setup.sh worker"
+  [[ "$newest" == "$serving" ]] ||
+    die "the worker's newest revision $newest is not the one serving (${serving:-none}). Run the worker step again"
 }
 
 step_backfill() {
@@ -518,29 +587,77 @@ step_analyse() {
   # ANALYSIS_VERSION through its queue: after turning the stage on, after
   # raising ANALYSIS_VERSION, and after a parse backfill has finished. The
   # queue is slow, so the readings arrive over minutes or hours.
-  #
-  # Four checks come first. With the stage off, the worker answers every task
-  # "disabled" and the tasks are used up. Without a daily budget the paid
-  # readings have no cap. A worker of an older commit refuses tasks from
-  # newer code, so nothing would be read. And a revision that failed to start
-  # leaves the one before it serving.
-  local settings provider budget image newest serving
-  settings="$(worker_settings)" ||
-    die "could not read the worker service; deploy the worker first"
-  provider="$(worker_setting "$settings" ANALYSIS_PROVIDER)"
-  budget="$(worker_setting "$settings" ANALYSIS_DAILY_BUDGET_USD)"
-  image="$(worker_setting "$settings" image)"
-  newest="$(worker_setting "$settings" newest)"
-  serving="$(worker_setting "$settings" serving)"
-  [[ -n "$provider" ]] ||
-    die "the worker has no ANALYSIS_PROVIDER, so the model stage is off. Turn it on with the worker step first"
-  [[ -n "$budget" ]] ||
-    die "the worker has no ANALYSIS_DAILY_BUDGET_USD, so the model stage has no cap. Export ANALYSIS_PROVIDER, ANALYSIS_MODEL and ANALYSIS_DAILY_BUDGET_USD, then run the worker step first"
-  [[ "$image" == "$IMAGE" ]] ||
-    die "the worker runs ${image:-no image}, and this commit is $IMAGE. Deploy this commit first: infra/setup.sh worker"
-  [[ "$newest" == "$serving" ]] ||
-    die "the worker's newest revision $newest is not the one serving (${serving:-none}). Run the worker step again"
+  require_stage
   backfill_job tracker-analyse-backfill packages/core/src/cli/analyse-backfill.ts
+}
+
+step_promote() {
+  # The tracker extends its own brand list. The job adds the untracked
+  # products that enough recent answers name, at most 5 a run
+  # (packages/core/src/cli/promote.ts has the steps, analysis/promote.ts the
+  # rule), and parses the stored answers that name or cite a new brand again.
+  # Every run then sends to the model stage only the answers whose finished
+  # reading misses a brand, which costs what reading them costs. A run whose
+  # tasks could not be added is made up by the next one. This step deploys
+  # the job, starts it every day at $PROMOTE_SCHEDULE, and runs it once.
+  #
+  # Run the seed step first when seed/*.json changed, and before this step's
+  # first run: only the seed step loads the file's ignore list, which says
+  # what must never be added, and the run right here already follows it.
+  #
+  # The job sends answers to the model stage, so the analyse step's checks
+  # come first. A stage that is off does not stop this step: the job is then
+  # deployed without the queue settings, parses again, and adds no task.
+  local queue=queue
+  require_stage off-is-fine || queue=no-queue
+
+  # Pausing the daily trigger is the off switch for this step's run too, so
+  # its state is read before anything changes. A read that fails counts as
+  # no trigger; the create below then fails for a trigger that exists, and
+  # the step stops before the run.
+  local trigger=tracker-promote-daily state
+  state="$(gcloud scheduler jobs describe "$trigger" --location="$REGION" \
+    --format='value(state)' 2>/dev/null || true)"
+
+  deploy_backfill_job tracker-promote packages/core/src/cli/promote.ts "$queue"
+
+  # The role and the trigger come before the run: a run that fails still
+  # leaves the job started every day. The scheduler account may run this
+  # job, as it may run the collector.
+  gcloud run jobs add-iam-policy-binding tracker-promote \
+    --region="$REGION" \
+    --member="serviceAccount:$(account scheduler)" \
+    --role=roles/run.invoker >/dev/null
+
+  local verb=create
+  [[ -z "$state" ]] || verb=update
+  gcloud scheduler jobs "$verb" http "$trigger" \
+    --location="$REGION" \
+    --schedule="$PROMOTE_SCHEDULE" \
+    --time-zone=Etc/UTC \
+    --uri="https://run.googleapis.com/v2/projects/$PROJECT_ID/locations/$REGION/jobs/tracker-promote:run" \
+    --http-method=POST \
+    --oauth-service-account-email="$(account scheduler)"
+
+  local logs="gcloud run jobs logs read tracker-promote --region=$REGION --limit=50"
+  if [[ "$state" == PAUSED ]]; then
+    # An edited trigger stays paused, by the Cloud Scheduler guide. It is read
+    # again all the same, and paused again if the update resumed it.
+    state="$(gcloud scheduler jobs describe "$trigger" --location="$REGION" \
+      --format='value(state)')"
+    [[ "$state" == PAUSED ]] ||
+      gcloud scheduler jobs pause "$trigger" --location="$REGION"
+    echo "The daily trigger is paused, so the job was deployed and not run. Resume it with: gcloud scheduler jobs resume $trigger --location=$REGION, then run this step again"
+  else
+    gcloud run jobs execute tracker-promote --region="$REGION" --wait ||
+      die "the promotion run failed. The job is deployed and its daily trigger is set. Read what the run printed: $logs"
+    echo "Pause the daily run, and the run of this step, with: gcloud scheduler jobs pause $trigger --location=$REGION"
+  fi
+  # `--wait` shows only whether a run ended well. Its lines are in the logs.
+  echo "Read what a run printed (added, waiting, left for a person): $logs"
+  echo "Try a run that changes nothing, then read its lines the same way: gcloud run jobs execute tracker-promote --region=$REGION --args=packages/core/src/cli/promote.ts,--dry-run --wait"
+  [[ "$queue" == queue ]] ||
+    echo "The model stage is off, so the job has no queue settings: a new brand gets its mentions and no reading. Run this step again after turning the stage on."
 }
 
 step_api() {
@@ -651,6 +768,7 @@ step_worker() {
     gcloud run services update tracker-worker \
       --region="$REGION" \
       --remove-env-vars=ANALYSIS_PROVIDER,ANALYSIS_MODEL,ANALYSIS_DAILY_BUDGET_USD
+    echo "Run the promote step again if its job is deployed: the job still has the queue settings and would send answers to a stage that is off."
   elif analysis_on; then
     local variable
     variable="$(analysis_key_variable)"
@@ -776,7 +894,7 @@ step_web() {
 #
 # psql asks for the password, which is in the database-url secret.
 
-STEPS="apis registry database secrets accounts image migrate seed api queue worker collector schedule sweeper web backfill analyse"
+STEPS="apis registry database secrets accounts image migrate seed api queue worker collector schedule sweeper web backfill analyse promote"
 
 [[ $# -gt 0 ]] || die "give one or more steps, in order: $STEPS"
 # Check every name before running anything, and the worker step's settings:

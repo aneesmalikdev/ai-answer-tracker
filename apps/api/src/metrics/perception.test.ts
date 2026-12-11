@@ -20,13 +20,20 @@
 // read before a brand was tracked can still hold it as another product.
 
 import {
+  OTHER_PRODUCT_LIMIT,
   PerceptionResponseSchema,
   type MentionRole,
   type Sentiment,
   type Strength,
 } from '@tracker/core';
-import { analyses, mentionAnalyses, otherProducts } from '@tracker/db';
+import {
+  analyses,
+  ignoredProducts,
+  mentionAnalyses,
+  otherProducts,
+} from '@tracker/db';
 import { createTestDatabase, type TestDatabase } from '@tracker/db/testing';
+import { eq, inArray } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { perception } from './perception.ts';
 import {
@@ -39,6 +46,14 @@ import {
 
 let t: TestDatabase;
 let f: Fixture;
+
+/** A product the model stage stored for an answer, with its name key. */
+const other = (answer: number, position: number, name: string) => ({
+  responseId: f.answer[answer]!,
+  position,
+  name,
+  nameKey: name.toLowerCase().replace(/[^a-z0-9]/g, ''),
+});
 
 const counts = <K extends string>(
   keys: readonly K[],
@@ -123,12 +138,6 @@ beforeAll(async () => {
       reading(5, alpha, 'negative', 'cautioned', [], 'Small teams.'),
     ]);
 
-  const other = (answer: number, position: number, name: string) => ({
-    responseId: f.answer[answer]!,
-    position,
-    name,
-    nameKey: name.toLowerCase().replace(/[^a-z0-9]/g, ''),
-  });
   await t.db
     .insert(otherProducts)
     .values([
@@ -303,6 +312,91 @@ describe('perception', () => {
       perplexity: 0,
     });
     expect(engineCounts('Nimbus')).toMatchObject({ openai: 2, google: 0 });
+  });
+
+  it('leaves out ignored products, and a name that holds a tracked brand', async () => {
+    await t.db
+      .insert(ignoredProducts)
+      .values({ projectId: f.projectId, name: 'Nimbus', nameKey: 'nimbus' });
+    // Stored before Alpha was tracked, under a longer name than the brand's.
+    const [longer] = await t.db
+      .insert(otherProducts)
+      .values({
+        responseId: f.answer[2]!,
+        position: 1,
+        name: 'Alpha Watcher',
+        nameKey: 'alphawatcher',
+      })
+      .returning({ id: otherProducts.id });
+    try {
+      const body = await perception(t.db, f.projectId, {});
+
+      expect(body.others.map((other) => other.name)).toEqual(['Tidewater']);
+    } finally {
+      await t.db.delete(ignoredProducts);
+      await t.db.delete(otherProducts).where(eq(otherProducts.id, longer!.id));
+    }
+  });
+
+  it('leaves out an ignored product under another spelling', async () => {
+    await t.db.insert(ignoredProducts).values({
+      projectId: f.projectId,
+      name: 'Tidewater',
+      nameKey: 'tidewater',
+    });
+    // "Tide Water" now leads, 3 to 2. The parser does not find "Tidewater" in
+    // it; the name key does.
+    const added = await t.db
+      .insert(otherProducts)
+      .values([other(2, 2, 'Tide Water'), other(5, 3, 'Tide Water')])
+      .returning({ id: otherProducts.id });
+    try {
+      const body = await perception(t.db, f.projectId, {});
+
+      expect(body.others.map((product) => product.name)).toEqual(['Nimbus']);
+    } finally {
+      await t.db.delete(ignoredProducts);
+      await t.db.delete(otherProducts).where(
+        inArray(
+          otherProducts.id,
+          added.map((row) => row.id),
+        ),
+      );
+    }
+  });
+
+  it('fills the list to its limit after the left-out names', async () => {
+    // 60 products in one answer each, and "Alpha Watcher" in two answers: it
+    // ranks second and the parser leaves it out.
+    const extras = Array.from(
+      { length: 60 },
+      (_, i) => `Extra ${String(i + 1).padStart(2, '0')}`,
+    );
+    const added = await t.db
+      .insert(otherProducts)
+      .values([
+        other(1, 9, 'Alpha Watcher'),
+        other(2, 9, 'Alpha Watcher'),
+        ...extras.map((name, i) => other(2, 10 + i, name)),
+      ])
+      .returning({ id: otherProducts.id });
+    try {
+      const body = await perception(t.db, f.projectId, {});
+
+      expect(body.others).toHaveLength(OTHER_PRODUCT_LIMIT);
+      expect(body.others.map((product) => product.name)).toEqual([
+        'Tidewater',
+        'Nimbus',
+        ...extras.slice(0, OTHER_PRODUCT_LIMIT - 2),
+      ]);
+    } finally {
+      await t.db.delete(otherProducts).where(
+        inArray(
+          otherProducts.id,
+          added.map((row) => row.id),
+        ),
+      );
+    }
   });
 
   it('keeps to the days asked for', async () => {

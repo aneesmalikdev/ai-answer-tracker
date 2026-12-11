@@ -368,6 +368,15 @@ export interface AnalysisSweepOptions {
    * one answer.
    */
   round?: string;
+  /**
+   * Only the answers of these projects that have a finished reading which
+   * misses a brand the parser has found since. The promotion job asks for
+   * exactly these on every run. An answer that was never read stays with the
+   * sweeper, and a failed reading stays with the backfill, as does a reading
+   * of an older ANALYSIS_VERSION that misses no brand. `olderThanMs` and
+   * `includeOutdated` are not looked at.
+   */
+  missingBrandIn?: readonly number[];
 }
 
 export interface AnalysisSweepResult {
@@ -386,12 +395,52 @@ export interface AnalysisSweepResult {
   lastId: number | null;
 }
 
+/** The answer `a` has a mention that its reading has no row for. */
+const MISSING_BRAND = sql`exists (
+  select 1 from mentions m
+  where m.response_id = a.id and not exists (
+    select 1 from mention_analyses ma
+    where ma.response_id = m.response_id and ma.brand_id = m.brand_id
+  )
+)`;
+
+/**
+ * For an answer `a` and its reading `an`: the reading is finished and misses
+ * a brand, and the answer belongs to one of these projects. The ids go to
+ * the database as one array, so an empty list is a valid query that finds
+ * nothing.
+ */
+const missingBrandIn = (projectIds: readonly number[]) => sql`(
+  an.status = 'done' and ${MISSING_BRAND}
+  and a.run_id in (
+    select r.id from runs r
+    where r.project_id = any(${sql.param(projectIds)}::bigint[])
+  )
+)`;
+
+/**
+ * How many parsed answers of these projects have a finished reading that
+ * misses a brand: what `sweepUnanalysed` enqueues with `missingBrandIn`.
+ */
+export async function countReadingsMissingBrand(
+  db: Database,
+  projectIds: readonly number[],
+): Promise<number> {
+  const { rows } = await db.execute<{ answers: number }>(sql`
+    select count(*)::int as answers
+    from responses a join analyses an on an.response_id = a.id
+    where a.status = 'ok' and a.parse_status = 'parsed'
+      and ${missingBrandIn(projectIds)}
+  `);
+  return rows[0]?.answers ?? 0;
+}
+
 /**
  * Enqueues an analysis task for every parsed answer that still waits for
  * one. A never-read answer is enqueued under the plain task name, so
  * enqueueing it while its task exists adds nothing. An answer that has a
- * reading row is enqueued only with `includeOutdated`, under the name with
- * the `round`.
+ * reading row is enqueued only with `includeOutdated` or `missingBrandIn`,
+ * under the name with the `round`.
  */
 export async function sweepUnanalysed(
   db: Database,
@@ -406,15 +455,15 @@ export async function sweepUnanalysed(
     an.response_id is not null and (
       an.status = 'failed'
       or an.analysis_version < ${ANALYSIS_VERSION}
-      or exists (
-        select 1 from mentions m
-        where m.response_id = a.id and not exists (
-          select 1 from mention_analyses ma
-          where ma.response_id = m.response_id and ma.brand_id = m.brand_id
-        )
-      )
+      or ${MISSING_BRAND}
     )
   )`;
+  const wanted =
+    opts.missingBrandIn !== undefined
+      ? missingBrandIn(opts.missingBrandIn)
+      : opts.includeOutdated
+        ? sql`(${waiting} or ${outdated})`
+        : waiting;
   const { rows } = await db.execute<{
     id: number;
     parser_version: number;
@@ -425,7 +474,7 @@ export async function sweepUnanalysed(
     from responses a left join analyses an on an.response_id = a.id
     where a.status = 'ok' and a.parse_status = 'parsed'
       and a.id > ${opts.afterId ?? 0}
-      and ${opts.includeOutdated ? sql`(${waiting} or ${outdated})` : waiting}
+      and ${wanted}
     order by a.id
     limit ${opts.limit ?? 1000}
   `);

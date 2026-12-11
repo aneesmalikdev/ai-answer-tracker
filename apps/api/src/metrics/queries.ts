@@ -365,7 +365,10 @@ export async function pipeline(
         (percentile_cont(0.95) within group (order by waited.ms))::float8 as p95,
         count(*)::int as n
       from (
-        select extract(epoch from a.parsed_at - a.completed_at) * 1000 as ms
+        -- To the first time the parser read the answer: \`parsed_at\` moves
+        -- when an answer is parsed again for a new brand.
+        select extract(epoch from
+          coalesce(a.first_parsed_at, a.parsed_at) - a.completed_at) * 1000 as ms
         from responses a join runs r on r.id = a.run_id
         where ${scope(projectId, query)} and ${PARSED_ANSWER}
           and a.parsed_at is not null and a.completed_at is not null

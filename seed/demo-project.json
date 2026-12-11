@@ -138,6 +138,87 @@
       "source_url": "https://nightwatch.io/",
       "checked_on": "2026-12-10",
       "note": "Added on 10 December 2026: 13 of the first 120 answers named it while it was not tracked. The site's title is \"Nightwatch — SEO Rank Tracker & AI Visibility Tool\"."
+    },
+    {
+      "name": "Meltwater",
+      "aliases": [],
+      "domain": "meltwater.com",
+      "case_sensitive": true,
+      "source_url": "https://www.meltwater.com/en/products/genai-lens",
+      "checked_on": "2026-12-11",
+      "note": "Added on 11 December 2026: 16 of the first 320 answers named it while it was not tracked. A media intelligence suite; its AI visibility product is \"GenAI Lens\". Matched with its capital only, because \"meltwater\" is also an ordinary word."
+    },
+    {
+      "name": "LLM Pulse",
+      "aliases": ["LLMPulse"],
+      "domain": "llmpulse.ai",
+      "case_sensitive": false,
+      "source_url": "https://llmpulse.ai/",
+      "checked_on": "2026-12-11",
+      "note": "Added on 11 December 2026: 15 of the first 320 answers named it while it was not tracked. \"LLMPulse\" is how its domain writes the name."
+    },
+    {
+      "name": "Talkwalker",
+      "aliases": [],
+      "domain": "talkwalker.com",
+      "case_sensitive": false,
+      "source_url": "https://www.talkwalker.com/llm-insights",
+      "checked_on": "2026-12-11",
+      "note": "Added on 11 December 2026: 14 of the first 320 answers named it while it was not tracked. A social listening suite; its AI visibility feature is \"LLM Insights\". The site now calls the product \"Lumen by Talkwalker\"; \"Lumen\" is not an alias, because it is also an ordinary word."
+    },
+    {
+      "name": "Beamtrace",
+      "aliases": [],
+      "domain": "beamtrace.com",
+      "case_sensitive": false,
+      "source_url": "https://beamtrace.com/",
+      "checked_on": "2026-12-11",
+      "note": "Added on 11 December 2026: 12 of the first 320 answers named it while it was not tracked. The site says it is from the team behind Elfsight."
+    },
+    {
+      "name": "Brandwatch",
+      "aliases": [],
+      "domain": "brandwatch.com",
+      "case_sensitive": false,
+      "source_url": "https://www.brandwatch.com/suite/search-intelligence/",
+      "checked_on": "2026-12-11",
+      "note": "Added on 11 December 2026: 12 of the first 320 answers named it while it was not tracked. A consumer intelligence suite; its AI visibility product is \"Search Intelligence, powered by Trajaan\"."
+    },
+    {
+      "name": "Keyword.com",
+      "aliases": [],
+      "domain": "keyword.com",
+      "case_sensitive": false,
+      "source_url": "https://keyword.com/ai-search-visibility/",
+      "checked_on": "2026-12-11",
+      "note": "Added on 11 December 2026: 11 of the first 320 answers named it while it was not tracked. A rank tracker with an \"AI Visibility Tracker\". The bare word \"Keyword\" is not an alias."
+    },
+    {
+      "name": "Brand24",
+      "aliases": ["Chatbeat"],
+      "domain": "brand24.com",
+      "case_sensitive": false,
+      "source_url": "https://brand24.com/ai-visibility/",
+      "checked_on": "2026-12-11",
+      "note": "Added on 11 December 2026: 10 of the first 320 answers named it while it was not tracked. A media monitoring tool. \"Chatbeat\" is the product its AI visibility page hands over to, from the same company, which answers may name on its own."
+    },
+    {
+      "name": "Mangools",
+      "aliases": ["AI Search Watcher"],
+      "domain": "mangools.com",
+      "case_sensitive": false,
+      "source_url": "https://mangools.com/ai-search-watcher/",
+      "checked_on": "2026-12-11",
+      "note": "Added on 11 December 2026: 10 of the first 320 answers named it while it was not tracked. An SEO suite; answers name its \"AI Search Watcher\" and \"AI Search Grader\", and the bare name matches both."
+    },
+    {
+      "name": "Ranketta",
+      "aliases": [],
+      "domain": "ranketta.com",
+      "case_sensitive": false,
+      "source_url": "https://ranketta.com/",
+      "checked_on": "2026-12-11",
+      "note": "Added on 11 December 2026: 10 of the first 320 answers named it while it was not tracked. AI visibility tracking for online shops, per product."
     }
   ],
   "prompts": [
@@ -200,6 +281,60 @@
     },
     {
       "text": "tools to find which websites ChatGPT cites for my competitors"
+    }
+  ],
+  "ignored_products": [
+    {
+      "name": "Google Search Console",
+      "note": "A webmaster or analytics tool that answers name as a data source next to the trackers. It does not track AI answers. 15 of the first 320 answers named it, which is over the promotion rule."
+    },
+    {
+      "name": "Bing Webmaster Tools",
+      "note": "A webmaster or analytics tool that answers name as a data source next to the trackers. It does not track AI answers."
+    },
+    {
+      "name": "Google Analytics",
+      "note": "A webmaster or analytics tool that answers name as a data source next to the trackers. It does not track AI answers."
+    },
+    {
+      "name": "ChatGPT",
+      "note": "An assistant or answer engine the trackers measure. Answers name it as a place to be visible in, not as a tracker."
+    },
+    {
+      "name": "Claude",
+      "note": "An assistant or answer engine the trackers measure. Answers name it as a place to be visible in, not as a tracker."
+    },
+    {
+      "name": "Gemini",
+      "note": "An assistant or answer engine the trackers measure. Answers name it as a place to be visible in, not as a tracker."
+    },
+    {
+      "name": "Perplexity",
+      "note": "An assistant or answer engine the trackers measure. Answers name it as a place to be visible in, not as a tracker."
+    },
+    {
+      "name": "Copilot",
+      "note": "An assistant or answer engine the trackers measure. Answers name it as a place to be visible in, not as a tracker."
+    },
+    {
+      "name": "Grok",
+      "note": "An assistant or answer engine the trackers measure. Answers name it as a place to be visible in, not as a tracker."
+    },
+    {
+      "name": "DeepSeek",
+      "note": "An assistant or answer engine the trackers measure. Answers name it as a place to be visible in, not as a tracker."
+    },
+    {
+      "name": "Meta AI",
+      "note": "An assistant or answer engine the trackers measure. Answers name it as a place to be visible in, not as a tracker."
+    },
+    {
+      "name": "AI Overviews",
+      "note": "An assistant or answer engine the trackers measure. Answers name it as a place to be visible in, not as a tracker."
+    },
+    {
+      "name": "AI Mode",
+      "note": "An assistant or answer engine the trackers measure. Answers name it as a place to be visible in, not as a tracker."
     }
   ]
 }
