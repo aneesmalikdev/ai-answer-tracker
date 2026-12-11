@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { toZone, zoneCookie, zoneLabel, zoneSentence } from './zone.ts';
+import { toZone, zoneCookie, zoneLabel } from './zone.ts';
 
 describe("the reader's time zone", () => {
   it('takes a zone name from the cookie, and nothing else', () => {
@@ -26,13 +26,5 @@ describe("the reader's time zone", () => {
     expect(
       zoneLabel('America/New_York', new Date('2026-07-01T12:00:00Z')),
     ).toBe('EDT');
-  });
-
-  it('says which zone the times are in', () => {
-    const now = new Date('2026-12-11T12:00:00Z');
-    expect(zoneSentence('UTC', now)).toBe('Times and days are UTC.');
-    expect(zoneSentence('America/Los_Angeles', now)).toBe(
-      'Times and days are in your time zone, America/Los Angeles (PST).',
-    );
   });
 });

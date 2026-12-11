@@ -145,11 +145,7 @@ export default async function OverviewPage({
   );
 
   return (
-    <PageShell
-      range={visibility.range}
-      computedAt={visibility.generatedAt}
-      zone={zone}
-    >
+    <PageShell>
       <Hero
         projectName={project.name}
         computedAt={visibility.generatedAt}

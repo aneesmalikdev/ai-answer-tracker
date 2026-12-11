@@ -83,11 +83,7 @@ export default async function ResponsesPage({
   const ranged = range.from !== undefined || range.to !== undefined;
 
   return (
-    <PageShell
-      range={pipeline.range}
-      computedAt={pipeline.generatedAt}
-      zone={zone}
-    >
+    <PageShell>
       <PageTitle title="Answers">
         The raw material. {count(total)} {total === 1 ? 'call' : 'calls'} to the
         engines, of which {count(answers)}{' '}

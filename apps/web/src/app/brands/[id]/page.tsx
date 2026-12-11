@@ -81,7 +81,7 @@ export default async function BrandPage({ params, searchParams }: Props) {
     withQuery('/responses', { ...range, brandId, engineId });
 
   return (
-    <PageShell range={detail.range} computedAt={detail.generatedAt} zone={zone}>
+    <PageShell>
       <PageTitle
         title={brand.name}
         crumb={

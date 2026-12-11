@@ -1,7 +1,7 @@
 import { MAX_STRENGTHS } from '@tracker/core';
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { AuthorProfiles } from '@/components/author-links';
+import { AuthorNote } from '@/components/author-note';
 import { AutoAddedBadge } from '@/components/badge';
 import { EngineName } from '@/components/engine-name';
 import { PageShell } from '@/components/page-shell';
@@ -19,7 +19,7 @@ import {
 import { NONE, THIN, count, day, mean, usd } from '@/lib/format';
 import { toRange } from '@/lib/params';
 import { autoAdded, inWords, nameList, shareText } from '@/lib/method';
-import { AUTHOR_EMAIL, AUTHOR_NAME, REPOSITORY_URL } from '@/lib/site';
+import { REPOSITORY_URL } from '@/lib/site';
 import { readZone } from '@/lib/zone-server';
 
 export const metadata: Metadata = { title: 'Method' };
@@ -60,7 +60,7 @@ export default async function AboutPage({
   const stageCost = mean(stage.costPer1000Usd, { format: usd });
 
   return (
-    <PageShell range={range} computedAt={visibility.generatedAt} zone={zone}>
+    <PageShell>
       <div className="prose" style={{ padding: '44px 0 0' }}>
         <h1
           style={{
@@ -321,23 +321,13 @@ export default async function AboutPage({
         <h2>Source code</h2>
         <p>
           The project is open source and independent. The collector, the parser,
-          the model stage, and this site are in one repository
-          {REPOSITORY_URL ? (
-            <>
-              : <a href={REPOSITORY_URL}>source code</a>
-            </>
-          ) : (
-            '; it is not published yet'
-          )}
-          .
+          the model stage, and this site are in one repository:{' '}
+          <a href={REPOSITORY_URL}>source code</a>.
         </p>
 
         <h2>Who built it</h2>
         <p>
-          {AUTHOR_NAME} built the tracker and this site. Questions, corrections,
-          and ideas are welcome at{' '}
-          <a href={`mailto:${AUTHOR_EMAIL}`}>{AUTHOR_EMAIL}</a>. Also on{' '}
-          <AuthorProfiles />.
+          <AuthorNote />
         </p>
       </div>
     </PageShell>

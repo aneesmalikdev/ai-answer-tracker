@@ -101,7 +101,7 @@ export default async function PromptPage({
   );
 
   return (
-    <PageShell range={matrix.range} computedAt={matrix.generatedAt} zone={zone}>
+    <PageShell>
       <PageTitle
         crumb={
           <>

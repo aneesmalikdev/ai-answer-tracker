@@ -35,10 +35,3 @@ export function zoneLabel(zone: string, now: Date = new Date()): string {
   }).formatToParts(now);
   return parts.find((part) => part.type === 'timeZoneName')?.value ?? zone;
 }
-
-/** The sentence that says which zone the page's times are in. */
-export function zoneSentence(zone: string, now: Date = new Date()): string {
-  const label = zoneLabel(zone, now);
-  if (label === 'UTC') return 'Times and days are UTC.';
-  return `Times and days are in your time zone, ${zone.replaceAll('_', ' ')} (${label}).`;
-}

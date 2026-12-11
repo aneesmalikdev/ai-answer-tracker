@@ -654,7 +654,7 @@ A second review, of the fixes, found 12 smaller points; the two that mattered ar
 ### The header and the footer
 
 - **The header always says which days the page covers:** the days with answers in the chosen range, or in the whole period ("10 Dec to 11 Dec 2026 · 2 days"). The layout fetches the days once; the Overview asks for the same response, so it comes from the cache. When the API does not answer, the header shows without the days and the page shows the error.
-- **No link to the source code while the repository is private.** A visitor would get a 404 from GitHub. `REPOSITORY_PUBLIC` in `apps/web/src/lib/site.ts` turns the footer link and the Method page's link on; it is set to true in the change that makes the repository public. Rejected: a setting on the Cloud Run service, which every later deploy line would have to carry.
+- **No link to the source code while the repository is private.** A visitor would get a 404 from GitHub. `REPOSITORY_PUBLIC` in `apps/web/src/lib/site.ts` turns the footer link and the Method page's link on; it is set to true in the change that makes the repository public. Rejected: a setting on the Cloud Run service, which every later deploy line would have to carry. (Replaced on the same day: see "The author and the footer".)
 - **The dropdowns of the Answers filters draw their own arrow,** with room between it and the border. The browser's arrow sat against the right edge. With forced colors on, the browser's own arrow comes back.
 
 ## Dates and times in the reader's time zone (11 December 2026)
@@ -664,5 +664,11 @@ A second review, of the fixes, found 12 smaller points; the two that mattered ar
 - **A zone must be a name, never an offset.** "+04:00" is refused, because PostgreSQL reads the sign of an offset the other way round.
 - **The API looks a zone name up in PostgreSQL's own list.** Chrome reports India as "Asia/Calcutta", a name the PostgreSQL image does not have (18 such old names in all). JavaScript reads both names as one zone, so the API files each name PostgreSQL has under the name JavaScript gives it and finds "Asia/Kolkata". A zone with no match answers 400. Rejected: a fixed offset from the browser, which is wrong on the days around a clock change; a hand-written list of old names, which would age.
 - **The browser tells the server its zone in a cookie.** A small client component compares the browser's zone with the cookie and, when they differ, sets the cookie and asks the server to draw the page again. That happens on the first visit and after the reader moves. Until then, and without JavaScript, the page is in UTC. Rejected: formatting the times in the browser, which leaves the days of the charts in UTC and makes the server's and the browser's first drawing differ.
-- **Times carry no zone; the footer names it once:** "Times and days are in your time zone, Asia/Karachi (GMT+5)." The column of run times shows the short name ("GMT+5"). "UTC" stays when the zone is UTC.
+- **Times carry no zone.** The columns of run times name it briefly ("GMT+5", or "UTC").
 - **The API's metrics cache keeps 100 entries instead of 50,** since each zone of the readers needs its own.
+
+## The author and the footer (11 December 2026)
+
+- **The footer says who built the site:** the author's name, an email address, GitHub, LinkedIn, and the source code. The Method page ends with the same paragraph. The two profile links carry `rel="me"`.
+- **It replaces the footer's data line** (the days the data covers, when the numbers were computed, and the time zone). The header already names the days on every page, and the Overview says when its numbers were computed.
+- **The source code link is shown before the repository is public,** Anees's choice: until then a visitor gets a 404 from GitHub. This replaces the earlier switch that hid the link while the repository was private.
