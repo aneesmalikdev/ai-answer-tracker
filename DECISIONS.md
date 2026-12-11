@@ -672,3 +672,13 @@ A second review, of the fixes, found 12 smaller points; the two that mattered ar
 - **The footer says who built the site:** the author's name, an email address, GitHub, LinkedIn, and the source code. The Method page ends with the same paragraph. The two profile links carry `rel="me"`.
 - **It replaces the footer's data line** (the days the data covers, when the numbers were computed, and the time zone). The header already names the days on every page, and the Overview says when its numbers were computed.
 - **The source code link is shown before the repository is public,** Anees's choice: until then a visitor gets a 404 from GitHub. This replaces the earlier switch that hid the link while the repository was private.
+
+## The README (11 December 2026)
+
+- **In the plan's order:** summary and live links, a screenshot, the finding with its sample, the architecture, the data model, retries and duplicates, measured numbers, limits, the local setup, and what changes at 100 times the volume. Two sections were added: one answer followed from the dashboard to the code, and what is not built yet.
+- **The numbers are fixed at 11 December 2026, 17:13 UTC, and say so.** The dashboard has the current ones. Rejected: a job that rewrites the README's numbers, which would commit to the repository on a schedule.
+- **One answer to follow: 465,** "Which tools show how often Claude mentions my brand?", asked to OpenAI. It names four tracked brands and cites four sources, and its page shows every part of the record.
+- **The screenshot is the live Overview,** taken with headless Chrome at 1280 pixels wide in UTC and stored in `docs/overview.png` (about 500 KB).
+- **The local steps were run as written,** on a fresh database with an `.env` copied from `.env.example`: 80 fake answers, all parsed and read by the fake model, shown by the API and the dashboard.
+- **Gemini's failed first runs are stated with their cause,** because its 40 of 120 would otherwise read as a fault of the code.
+- **The collection queues of Phase 4 are described as not built,** under what changes at 100 times the volume, where the reason for them is measured: one engine's run would take about 4 hours.
