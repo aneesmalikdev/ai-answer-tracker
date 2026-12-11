@@ -1,22 +1,23 @@
 // The numbers of the perception response, counted by hand. The answers are
 // those of testing.ts; this file adds what the model stage stored for them:
 //
-//   answer  engine  stage    readings (sentiment, role, strengths, best for)        other products
-//   1       openai  done     Alpha positive top_pick [price, support] "small teams"  Tidewater
-//                            Beta  mixed    recommended [price]
-//                            Gamma negative cautioned
+//   answer  engine  stage    readings (sentiment, role, strengths, best for)         other products
+//   1       openai  done     Alpha positive top_pick [price, support] "Small teams."  Tidewater
+//                            Beta  mixed    recommended [price] "agencies"
+//                            Gamma negative cautioned "."
 //   2       openai  done     Beta  positive top_pick [features] "Small teams"
-//                            Alpha neutral  mentioned
-//   3       google  done     Alpha positive recommended [price] "agencies"           Tide Water
-//                            Beta  neutral  mentioned
+//                            Alpha neutral  mentioned " small  teams "
+//   3       google  done     Alpha positive recommended [price] "agencies"            Tide Water, delta
+//                            Beta  neutral  mentioned "writers"
 //   4       google  failed
-//   5       openai  done     Gamma positive top_pick [coverage]                      Nimbus
-//                            Alpha negative cautioned
-//   6       openai  done     (names no tracked brand)                                Tidewater, Nimbus
+//   5       openai  done     Gamma positive top_pick [coverage]                       Nimbus, Delta
+//                            Alpha negative cautioned "Small teams."
+//   6       openai  done     (names no tracked brand)                                 Tidewater, Nimbus, ALFA
 //   7 to 12         waiting
 //
 // So 5 of the 11 answers are read, 1 failed, and 5 wait; 9 of the 17 mentions
-// have a reading.
+// have a reading. Delta is a tracked brand and Alfa an alias of Alpha: answers
+// read before a brand was tracked can still hold it as another product.
 
 import {
   PerceptionResponseSchema,
@@ -110,16 +111,16 @@ beforeAll(async () => {
         'positive',
         'top_pick',
         ['price', 'support'],
-        'small teams',
+        'Small teams.',
       ),
-      reading(1, beta, 'mixed', 'recommended', ['price']),
-      reading(1, gamma, 'negative', 'cautioned'),
+      reading(1, beta, 'mixed', 'recommended', ['price'], 'agencies'),
+      reading(1, gamma, 'negative', 'cautioned', [], '.'),
       reading(2, beta, 'positive', 'top_pick', ['features'], 'Small teams'),
-      reading(2, alpha, 'neutral', 'mentioned'),
+      reading(2, alpha, 'neutral', 'mentioned', [], ' small  teams '),
       reading(3, alpha, 'positive', 'recommended', ['price'], 'agencies'),
-      reading(3, beta, 'neutral', 'mentioned'),
+      reading(3, beta, 'neutral', 'mentioned', [], 'writers'),
       reading(5, gamma, 'positive', 'top_pick', ['coverage']),
-      reading(5, alpha, 'negative', 'cautioned'),
+      reading(5, alpha, 'negative', 'cautioned', [], 'Small teams.'),
     ]);
 
   const other = (answer: number, position: number, name: string) => ({
@@ -133,9 +134,12 @@ beforeAll(async () => {
     .values([
       other(1, 1, 'Tidewater'),
       other(3, 1, 'Tide Water'),
+      other(3, 2, 'delta'),
       other(5, 1, 'Nimbus'),
+      other(5, 2, 'Delta'),
       other(6, 1, 'Tidewater'),
       other(6, 2, 'Nimbus'),
+      other(6, 3, 'ALFA'),
     ]);
 });
 afterAll(() => t.drop());
@@ -248,12 +252,33 @@ describe('perception', () => {
     ]);
     expect(gamma!.strengths).toEqual([{ strength: 'coverage', mentions: 1 }]);
     expect(delta!.strengths).toEqual([]);
+  });
+
+  it('counts a best-for phrase once, however it is written', async () => {
+    const body = await perception(t.db, f.projectId, {});
+    const [alpha, , gamma, delta] = body.brands;
 
     expect(alpha!.bestFor).toEqual([
+      // Answers 1, 2, and 5. Answer 2 writes it in lower case, with other
+      // spaces and no full stop; the spelling of the other two is shown.
+      { phrase: 'Small teams.', mentions: 3 },
       { phrase: 'agencies', mentions: 1 },
-      { phrase: 'small teams', mentions: 1 },
     ]);
-    expect(beta!.bestFor).toEqual([{ phrase: 'Small teams', mentions: 1 }]);
+    // A phrase that is only a full stop is no phrase.
+    expect(gamma!.bestFor).toEqual([]);
+    expect(delta!.bestFor).toEqual([]);
+  });
+
+  it('orders phrases with the same count by the newest answer, not the alphabet', async () => {
+    const body = await perception(t.db, f.projectId, {});
+    const beta = body.brands[1]!;
+
+    // One mention each, from answers 3, 2, and 1.
+    expect(beta.bestFor).toEqual([
+      { phrase: 'writers', mentions: 1 },
+      { phrase: 'Small teams', mentions: 1 },
+      { phrase: 'agencies', mentions: 1 },
+    ]);
   });
 
   it('lists the products that are not tracked, one per product', async () => {
@@ -269,6 +294,7 @@ describe('perception', () => {
       // "Tidewater" twice and "Tide Water" once: one product, the common spelling.
       ['Tidewater', rate(3, 5)],
       ['Nimbus', rate(2, 5)],
+      // "Delta" and "ALFA" are a tracked brand and an alias of one: left out.
     ]);
     expect(engineCounts('Tidewater')).toEqual({
       openai: 2,

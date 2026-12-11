@@ -6,6 +6,10 @@
 // Readings join to mentions by answer and brand. A reading whose mention is
 // gone (the answer was parsed again and no longer names the brand) is not
 // counted, so the parser stays the only source of who is named.
+//
+// The other products were stored against the brand list of the day an answer
+// was read. A product that is tracked now is left out here, by the same key
+// the model stage compares names with.
 
 import {
   BEST_FOR_LIMIT,
@@ -20,6 +24,7 @@ import {
   type Sentiment,
   type Strength,
 } from '@tracker/core';
+import { nameKey } from '@tracker/core/analysis';
 import { brands, type Database } from '@tracker/db';
 import { asc, eq, sql } from 'drizzle-orm';
 import { common, mean, PARSED_ANSWER, rate, scope } from './shared.ts';
@@ -75,6 +80,15 @@ function stats(cells: readonly ReadingCell[]): PerceptionStats {
   };
 }
 
+/**
+ * A "best for" phrase as it is compared: lower case, runs of white space as
+ * one space, and no full stop at the end. The model writes the same phrase
+ * with and without them.
+ */
+const PHRASE_KEY = sql`btrim(regexp_replace(
+  regexp_replace(lower(ma.best_for), '\\s+', ' ', 'g'), '\\.\\s*$', ''
+))`;
+
 export async function perception(
   db: Database,
   projectId: number,
@@ -89,7 +103,20 @@ export async function perception(
       left join mention_analyses ma
         on ma.response_id = m.response_id and ma.brand_id = m.brand_id`;
 
-  const [head, cells, strengths, phrases, others, stage, delays, brandRows] =
+  const brandRows = await db
+    .select({ id: brands.id, name: brands.name, aliases: brands.aliases })
+    .from(brands)
+    .where(eq(brands.projectId, projectId))
+    .orderBy(asc(brands.name));
+  // Every name and alias the project tracks now, as other_products.name_key
+  // spells a name.
+  const trackedKeys = [
+    ...new Set(
+      brandRows.flatMap((brand) => [brand.name, ...brand.aliases].map(nameKey)),
+    ),
+  ];
+
+  const [head, cells, strengths, phrases, others, stage, delays] =
     await Promise.all([
       common(db, projectId, query),
       db.execute<ReadingCell>(sql`
@@ -114,34 +141,35 @@ export async function perception(
         group by 1, 2
         order by 3 desc, 2
       `),
+      // One row per brand and phrase, with the spelling used most. Phrases
+      // with the same count: the one from the newest answer first.
       db.execute<{ brand_id: number; phrase: string; mentions: number }>(sql`
         select m.brand_id::int as brand_id,
           mode() within group (order by ma.best_for) as phrase,
           count(*)::int as mentions
         from ${readMentions}
-        where ${inScope} and ma.best_for is not null
-        group by 1, lower(ma.best_for)
-        order by 3 desc, 2
+        where ${inScope} and ma.best_for is not null and ${PHRASE_KEY} <> ''
+        group by 1, ${PHRASE_KEY}
+        order by 3 desc, max(r.slot) desc, max(a.id) desc, 2
       `),
       db.execute<{ name: string; engine_id: string; answers: number }>(sql`
-        select
-          -- The most common spelling of the product, across every engine.
-          (
-            select mode() within group (order by same.name)
-            from other_products same
-              join responses a2 on a2.id = same.response_id
-              join runs r on r.id = a2.run_id
-            where same.name_key = o.name_key
-              and ${scope(projectId, query)}
-              and a2.status = 'ok' and a2.parse_status = 'parsed'
-          ) as name,
-          a.engine_id,
-          count(*)::int as answers
-        from other_products o
-          join responses a on a.id = o.response_id
-          join runs r on r.id = a.run_id
-        where ${inScope}
-        group by o.name_key, a.engine_id
+        with named as (
+          select o.name_key, o.name, a.engine_id
+          from other_products o
+            join responses a on a.id = o.response_id
+            join runs r on r.id = a.run_id
+          where ${inScope}
+            and o.name_key <> all(${sql.param(trackedKeys)}::text[])
+        ),
+        -- The most common spelling of each product, across every engine.
+        spelling as (
+          select name_key, mode() within group (order by name) as name
+          from named
+          group by name_key
+        )
+        select spelling.name, named.engine_id, count(*)::int as answers
+        from named join spelling using (name_key)
+        group by name_key, spelling.name, named.engine_id
       `),
       db.execute<{
         answers: number;
@@ -185,11 +213,6 @@ export async function perception(
           join runs r on r.id = a.run_id
         where ${inScope} and an.status = 'done' and an.latency_ms is not null
       `),
-      db
-        .select({ id: brands.id, name: brands.name })
-        .from(brands)
-        .where(eq(brands.projectId, projectId))
-        .orderBy(asc(brands.name)),
     ]);
 
   const totals = stage.rows[0] ?? {

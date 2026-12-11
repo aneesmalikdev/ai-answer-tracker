@@ -3,14 +3,21 @@
 //   { "error": { "code": "not_found", "message": "No answer has id 99." } }
 //
 // Routes throw an HttpError. The error handler turns it, and every other
-// error, into that body with the status that goes with its code.
+// error, into that body with the status that goes with its code. Every error
+// is sent with `cache-control: no-store`. A URL the router cannot read never
+// reaches a route: `badUrlReply` answers it, outside the rate limit.
 
 import {
   API_ERROR_STATUS,
   type ApiError,
   type ApiErrorCode,
 } from '@tracker/core';
-import type { FastifyError, FastifyInstance } from 'fastify';
+import type {
+  FastifyError,
+  FastifyInstance,
+  FastifyReply,
+  FastifyRequest,
+} from 'fastify';
 import type * as z from 'zod';
 
 type Issue = NonNullable<ApiError['error']['issues']>[number];
@@ -59,6 +66,9 @@ function errorBody(
 
 export function registerErrorHandlers(app: FastifyInstance): void {
   app.setErrorHandler((error: FastifyError, request, reply) => {
+    // An error may no longer hold a moment later, so no browser or proxy may
+    // keep it. This also replaces a cache header the route had already set.
+    void reply.header('cache-control', 'no-store');
     if (error instanceof HttpError) {
       return reply
         .code(API_ERROR_STATUS[error.code])
@@ -91,6 +101,22 @@ export function registerErrorHandlers(app: FastifyInstance): void {
 }
 
 /** The 404 for a path no route matches. Sent through the same rate limit. */
+/**
+ * Fastify's `frameworkErrors`: the answer to a request its router refuses,
+ * such as a path with a broken percent-encoding. Without it Fastify sends
+ * its own body, which is not the contract's and has no cache header.
+ */
+export function badUrlReply(
+  _error: FastifyError,
+  _request: FastifyRequest,
+  reply: FastifyReply,
+): void {
+  void reply
+    .code(API_ERROR_STATUS.bad_request)
+    .header('cache-control', 'no-store')
+    .send(errorBody('bad_request', 'The URL is not valid.'));
+}
+
 export function notFoundBody(method: string, url: string): ApiError {
   const path = url.split('?')[0];
   return errorBody('not_found', `No route matches ${method} ${path}.`);

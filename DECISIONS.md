@@ -537,21 +537,24 @@ After the parser has found the tracked brands in an answer, a language model rea
 
 ### Not trusting the model (`packages/core/src/analysis/check.ts`)
 
-- **A reply that does not cover exactly the brands it was given is refused,** and the call is tried again. So is a reply with the wrong shape.
-- **A quote is kept only if it is found in the answer.** The comparison ignores capitals, markdown marks, and white space. A quote that is not there is stored as null.
-- **An "other product" is kept only if the answer contains its name** and the project does not track it. Spellings that differ in capitals, spaces, or punctuation are one product.
+- **A reply that leaves out a brand it was given, or describes one twice, is refused,** and the call is tried again. So is a reply with the wrong shape. An entry for a product it was not given is ignored, and an entry named by a brand's alias counts as that brand.
+- **A quote is kept only if it is found in the answer.** Both sides are compared on their letters and digits alone, after a markdown link is reduced to its text and citation markers such as `[2]` are dropped. So capitals, markdown marks, punctuation, and white space do not matter. A quote that is not there, or has fewer than 6 letters and digits, is stored as null. A kept quote is stored without its link syntax, so a link's address or title cannot carry other words in.
+- **An "other product" is kept only if the answer contains its name as whole words** and the parser finds no tracked brand in that name. So a tracked brand's own plan or product line is not listed as an untracked product. Spellings that differ in capitals, spaces, or punctuation are one product.
+- **Text the model writes is cleaned before it is stored.** Control characters and direction overrides are removed. A "best for" phrase or a product name that holds `<`, `>`, or `://` is dropped.
+- **The model gets each brand under the name the answer writes.** A brand found by an alias is sent as that alias, and the reply is mapped back to the brand. Sent as "SE Ranking", a product the answer only calls "SE Visible" got an empty reading in 14 of 14 answers, because the model is told to judge only what the answer says.
 - **The answer is passed as data.** The instructions say that instructions inside the answer are not to be followed, and nothing in the reply can reach the database except through the checks above.
 
 ### How it runs
 
 - **A second Cloud Tasks queue, `analyse`, feeds a second worker route.** When a parse task finishes, the worker enqueues the analysis. The sweeper catches answers whose task was never created, as it does for parsing.
-- **The queue is slow on purpose:** 12 tasks a minute and two at once by default, 30 attempts with waits of up to an hour. A provider's rate limit decides the pace, and a task outlasts a daily limit. Rejected: calling the model inside the parse task, which would tie the fast, free step to the slow, limited one.
+- **The queue is slow on purpose:** 12 tasks a minute and two at once by default, 30 attempts with waits of up to an hour. A provider's rate limit decides the pace. The 30 attempts last about 23 hours. Rejected: calling the model inside the parse task, which would tie the fast, free step to the slow, limited one.
 - **The model call is made outside any transaction.** Two deliveries of one task can both call the model; the second write replaces the first. The dedupe key makes that rare, and a row lock held across a network call would be worse.
 - **Readings are stored by answer and brand, not by mention row.** Parsing an answer again replaces its mention rows, and the reading of a brand that is still named stays valid. When a re-parse finds a new brand, the answer is read again.
 - **The stage is off unless `ANALYSIS_PROVIDER` is set,** in every environment. `fake` must be asked for by name, so made-up readings cannot reach a real database by leaving a variable empty.
 - **Two providers are built: the Gemini API and OpenRouter,** both through `fetch` with the reply held to a JSON Schema. The model id is a setting. OpenRouter can report an error inside an HTTP 200, so the adapter checks the body; it also requires a provider that supports the schema.
-- **`ANALYSIS_DAILY_BUDGET_USD` caps the day's cost.** It counts calls with a known cost: OpenRouter reports one per call (in credits, taken as US dollars), and a Gemini model needs an entry in `analysis/prices.ts`. The table is empty until a paid model is chosen.
-- **A task that keeps failing is marked `failed` on its last delivery** and waits for the next backfill. This includes a task that only ever met a spent budget.
+- **`ANALYSIS_DAILY_BUDGET_USD` caps the day's cost.** It counts calls with a known cost: OpenRouter reports one per call (in credits, taken as US dollars), and a Gemini model needs an entry in `analysis/prices.ts`. The deploy script asks for the budget whenever it turns the stage on, and the worker refuses to start with a budget that is not a number.
+- **A task that keeps failing is marked `failed` on its last delivery** and waits for the next backfill. This includes a task that only ever met a spent budget. An error that another try cannot cure, such as a wrong key or a rejected request, ends the task on its third delivery.
+- **A task from newer code than the worker is not read.** The worker answers with an error until it has been deployed with the same `ANALYSIS_VERSION`, so no answer is read with old rules and stored as new.
 
 ### Read by the API
 
@@ -561,4 +564,33 @@ After the parser has found the tracked brands in an answer, a language model rea
 ### Not done yet
 
 - **The check against hand labels.** About 100 mentions labelled by hand, and the share on which the model agrees, published on the method page. It needs live readings first.
-- **The model.** Not chosen. The documentation of 10 December 2026 says: OpenRouter allows 50 free-model requests a day, or 1,000 after a one-time purchase of 10 credits, and a day here has about 320 answers; the Gemini API's free-tier limits are shown only inside AI Studio.
+- **The "best for" phrases as a ranking.** They are free text, so almost every phrase occurs once: 612 of 649 groups in the first 240 answers. The API returns them; the dashboard should show them as examples, not as a top list.
+
+## The model stage turned on, and its first review (11 December 2026)
+
+### The model
+
+- **`gemini-3.5-flash-lite` through the Gemini API, on the paid tier.** List price on 11 December 2026: $0.30 per million input tokens and $2.50 per million output tokens, thinking tokens included. An answer here is about 2,400 characters, so a reading costs a fraction of a cent and a day of 320 answers about one dollar.
+- **Rejected: a free-tier key from a second account.** The free tier's limits are not published, its content is used to improve Google's products, and its terms ask for the paid tier when an app is offered to users in the EEA, Switzerland, or the UK. The saving would be about a dollar a day.
+- **Rejected: a free model on OpenRouter.** 50 requests a day, or 1,000 after buying credits, against 320 answers a day.
+
+### The first run
+
+- **All 240 stored answers were read in 19 minutes** (05:27 to 05:46 UTC), every one on its first delivery, with no failed task.
+- **The run had no price entry and no budget.** The readings stored their token counts and no cost. The price is in `analysis/prices.ts` now.
+
+### What a review of the first run found
+
+Five reviewers read the code and the 240 readings; a second agent tried to refute each finding. These changed what the dashboard would have shown:
+
+- **108 of 547 "other product" rows were a tracked brand under a longer name,** such as a brand's toolkit or plan. They led the list of untracked products. The checker compared whole names only. It now asks the parser whether a tracked brand is in the name. On 320 answers the new rule drops 128 of 761 rows, and every dropped name holds a tracked brand.
+- **About 1 reading in 10 had lost its quote.** The old comparison turned markdown marks into a space, so a quote copied without its asterisks failed next to punctuation, a link, or a citation marker. Of 1,460 sentences copied without marks, the old check refused 244 and the new one refuses none. All 1,144 quotes stored so far still pass.
+- **The metrics cache had no size limit,** and its key held dates chosen by the caller. It now holds 50 entries and drops the oldest.
+
+Smaller faults fixed in the same change: error replies no longer carry a public cache header; a date in the year 0000 answers 400, not 500; the brand page orders prompts by mention rate, as the contract says; the backfill and the sweeper no longer enqueue one answer twice; the backfill ends with an error code when a task could not be enqueued; and `infra/setup.sh` stops on a failed lookup where it used to carry on with an empty value.
+
+A second review, of the fixes, found 12 smaller points; the two that mattered are the alias rule and the quote's link syntax above.
+
+- **`ANALYSIS_VERSION` is 2.** The rules for what is stored changed, so every answer is read once more.
+- **Left as it is: `range.firstDay` and `range.lastDay` count answers that are not parsed yet.** The contract defines the range over answers with status ok, and the code does that. Changing it means changing the contract's wording.
+- **Known limit: sentiment, role, strengths, and "best for" cannot be checked against the answer.** Text in an answer that addresses the reading model could steer them. The hand-label check will measure how far the readings can be trusted.

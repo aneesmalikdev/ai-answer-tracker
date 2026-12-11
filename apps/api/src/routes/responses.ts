@@ -30,12 +30,18 @@ import { and, asc, count, desc, eq, exists, gte, lt, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import * as z from 'zod';
 import { HttpError, validate } from '../errors.ts';
+import { storableDays } from './days.ts';
 
 const ParamsSchema = z.object({ id: z.coerce.number().int().positive() });
+/** The contract's query string, without the days PostgreSQL cannot hold. */
+const ListQuerySchema = ResponseListQuerySchema.extend(storableDays);
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-/** Midnight UTC at the start of a `YYYY-MM-DD` day. */
-const startOfDay = (day: string) => new Date(`${day}T00:00:00Z`);
+/**
+ * Midnight UTC at the start of a `YYYY-MM-DD` day, as PostgreSQL reads it.
+ * Not a JavaScript date: the day after 9999-12-31 is in the year 10000, which
+ * a date sent from here would spell in a way PostgreSQL refuses.
+ */
+const startOfDay = (day: string) => sql`${`${day}T00:00:00Z`}::timestamptz`;
 
 /**
  * The tracked brand at position 1, or null. A subquery rather than a join, so
@@ -142,7 +148,9 @@ export async function listResponses(
       : gte(runs.slot, startOfDay(query.from)),
     query.to === undefined
       ? undefined
-      : lt(runs.slot, new Date(startOfDay(query.to).getTime() + DAY_MS)),
+      : // 24 hours, not 1 day: a day is added in the session's time zone,
+        // which need not be UTC.
+        lt(runs.slot, sql`${startOfDay(query.to)} + interval '24 hours'`),
   ];
 
   // One row more than the page holds tells whether there is a next page.
@@ -309,10 +317,7 @@ export async function getResponse(
 
 export function responseRoutes(app: FastifyInstance, db: Database): void {
   app.get('/responses', async (request) =>
-    listResponses(
-      db,
-      validate(ResponseListQuerySchema, request.query, 'query string'),
-    ),
+    listResponses(db, validate(ListQuerySchema, request.query, 'query string')),
   );
 
   app.get('/responses/:id', async (request) => {

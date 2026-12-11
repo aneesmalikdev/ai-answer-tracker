@@ -1,6 +1,10 @@
 // The numbers behind /metrics/sources: which domains the engines cite.
 // contracts/metrics.ts in @tracker/core defines every number; shared.ts says
 // what an answer is.
+//
+// The parser stores a citation whose URL it cannot read with an empty domain.
+// Such a citation counts as a citation, under the kind `other`, but no row of
+// `domains` stands for it: there is no domain to name.
 
 import {
   SOURCE_DOMAIN_LIMIT,
@@ -178,6 +182,7 @@ export async function sources(
     ownSite: rate(ofKind('tracked_brand'), citations),
     kinds: SOURCE_KINDS.map((kind) => ({ kind, citations: ofKind(kind) })),
     domains: domains
+      .filter((d) => d.domain !== '')
       .sort(
         (a, b) =>
           b.answers - a.answers ||

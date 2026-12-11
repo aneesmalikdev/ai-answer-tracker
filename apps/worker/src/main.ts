@@ -1,7 +1,12 @@
 import { analyserFromEnv } from '@tracker/core/analysis';
 import { queueFromEnv } from '@tracker/core/queue';
 import { createDb } from '@tracker/db';
-import { buildApp } from './app.ts';
+import { buildApp, dailyBudgetFromEnv } from './app.ts';
+
+// First, so a budget that is not a number stops the worker before it serves.
+const analysisDailyBudgetUsd = dailyBudgetFromEnv(
+  process.env.ANALYSIS_DAILY_BUDGET_USD,
+);
 
 const { db, pool } = createDb();
 const app = buildApp({
@@ -10,9 +15,7 @@ const app = buildApp({
   maxAttempts: Number(process.env.PARSE_MAX_ATTEMPTS) || undefined,
   analyser: analyserFromEnv(process.env),
   analyseMaxAttempts: Number(process.env.ANALYSE_MAX_ATTEMPTS) || undefined,
-  analysisDailyBudgetUsd: process.env.ANALYSIS_DAILY_BUDGET_USD
-    ? Number(process.env.ANALYSIS_DAILY_BUDGET_USD)
-    : undefined,
+  analysisDailyBudgetUsd,
   logger: true,
   onClose: () => pool.end(),
 });

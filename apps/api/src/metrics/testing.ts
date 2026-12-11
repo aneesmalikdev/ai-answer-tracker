@@ -27,6 +27,19 @@
 //
 // Another project asks one question once, and its answer names its own brand
 // and cites reddit.com. None of it may show up in the first project's numbers.
+//
+// `seedThirdDay` adds a day on which the prompts have different numbers of
+// answers. Only the tests that call it have it, each on its own database:
+//
+//   run 3, 10 December, 2 samples           names, in order     cites
+//   13 prompt one  openai  sample 1         Alpha Beta
+//   14 prompt two  openai  sample 1         Alpha Beta          a citation with no domain, blog.example
+//   15 prompt two  openai  sample 2         Beta Alpha
+//   16 prompt two  google  sample 1         Beta
+//
+// On that day Alpha is named in 1 of 1 answers to prompt one and in 2 of 3 to
+// prompt two: fewer answers, and the higher rate. Beta is named in every
+// answer to both, second in answer 13 and second, first, first in the others.
 
 import {
   brands,
@@ -52,6 +65,7 @@ export interface Fixture {
 
 export const DAY_ONE = '2026-12-08';
 export const DAY_TWO = '2026-12-09';
+export const DAY_THREE = '2026-12-10';
 
 /** `count` out of `n`, as the API builds a Rate. */
 export const rate = (count: number, n: number) => ({
@@ -59,6 +73,76 @@ export const rate = (count: number, n: number) => ({
   count,
   n,
 });
+
+const completedAt = new Date(`${DAY_ONE}T06:01:00Z`);
+
+/** Inserts one answer with its mentions and citations; resolves with its id. */
+async function answer(
+  db: Database,
+  runId: number,
+  promptId: number,
+  engineId: 'openai' | 'google',
+  sampleNo: number,
+  opts: {
+    names?: number[];
+    /** `[domain, brand id or null]` per citation. */
+    cites?: [string, number | null][];
+    parsed?: boolean;
+    text?: string;
+    searchCalls?: number;
+  } = {},
+): Promise<number> {
+  const parsed = opts.parsed ?? true;
+  const [row] = await db
+    .insert(responses)
+    .values({
+      runId,
+      promptId,
+      engineId,
+      sampleNo,
+      status: 'ok',
+      // 10 characters, unless the test sets another text.
+      answerText: opts.text ?? 'An answer.',
+      searchCalls: opts.searchCalls ?? null,
+      latencyMs: 1000,
+      completedAt,
+      parseStatus: parsed ? 'parsed' : 'none',
+      parserVersion: parsed ? 1 : null,
+      parsedAt: parsed ? completedAt : null,
+    })
+    .returning({ id: responses.id });
+  const responseId = row!.id;
+
+  const cites = opts.cites ?? [];
+  const citedBrands = new Set(cites.map(([, brandId]) => brandId));
+  const names = opts.names ?? [];
+  if (names.length > 0) {
+    await db.insert(mentions).values(
+      names.map((brandId, index) => ({
+        responseId,
+        brandId,
+        position: index + 1,
+        firstOffset: index * 10,
+        occurrences: 1,
+        snippet: `Sentence ${responseId} about brand ${brandId}.`,
+        cited: citedBrands.has(brandId),
+        parserVersion: 1,
+      })),
+    );
+  }
+  if (cites.length > 0) {
+    await db.insert(citations).values(
+      cites.map(([domain, brandId], index) => ({
+        responseId,
+        position: index + 1,
+        url: `https://${domain}/page-${index + 1}`,
+        domain,
+        brandId,
+      })),
+    );
+  }
+  return responseId;
+}
 
 export async function seedMetricsFixture(db: Database): Promise<Fixture> {
   await db.insert(engines).values(
@@ -139,79 +223,11 @@ export async function seedMetricsFixture(db: Database): Promise<Fixture> {
     ])
     .returning();
 
-  const completedAt = new Date(`${DAY_ONE}T06:01:00Z`);
-  /** Inserts one answer with its mentions and citations; resolves with its id. */
-  async function answer(
-    runId: number,
-    promptId: number,
-    engineId: 'openai' | 'google',
-    sampleNo: number,
-    opts: {
-      names?: number[];
-      /** `[domain, brand id or null]` per citation. */
-      cites?: [string, number | null][];
-      parsed?: boolean;
-      text?: string;
-      searchCalls?: number;
-    } = {},
-  ): Promise<number> {
-    const parsed = opts.parsed ?? true;
-    const [row] = await db
-      .insert(responses)
-      .values({
-        runId,
-        promptId,
-        engineId,
-        sampleNo,
-        status: 'ok',
-        // 10 characters, unless the test sets another text.
-        answerText: opts.text ?? 'An answer.',
-        searchCalls: opts.searchCalls ?? null,
-        latencyMs: 1000,
-        completedAt,
-        parseStatus: parsed ? 'parsed' : 'none',
-        parserVersion: parsed ? 1 : null,
-        parsedAt: parsed ? completedAt : null,
-      })
-      .returning({ id: responses.id });
-    const responseId = row!.id;
-
-    const cites = opts.cites ?? [];
-    const citedBrands = new Set(cites.map(([, brandId]) => brandId));
-    const names = opts.names ?? [];
-    if (names.length > 0) {
-      await db.insert(mentions).values(
-        names.map((brandId, index) => ({
-          responseId,
-          brandId,
-          position: index + 1,
-          firstOffset: index * 10,
-          occurrences: 1,
-          snippet: `Sentence ${responseId} about brand ${brandId}.`,
-          cited: citedBrands.has(brandId),
-          parserVersion: 1,
-        })),
-      );
-    }
-    if (cites.length > 0) {
-      await db.insert(citations).values(
-        cites.map(([domain, brandId], index) => ({
-          responseId,
-          position: index + 1,
-          url: `https://${domain}/page-${index + 1}`,
-          domain,
-          brandId,
-        })),
-      );
-    }
-    return responseId;
-  }
-
   const { alpha: A, beta: B, gamma: C } = brand;
   const r1 = runOne!.id;
   const r2 = runTwo!.id;
   const ids: Record<number, number> = {};
-  ids[1] = await answer(r1, prompt.one, 'openai', 1, {
+  ids[1] = await answer(db, r1, prompt.one, 'openai', 1, {
     names: [A, B, C],
     cites: [
       ['alpha.example', A],
@@ -223,34 +239,34 @@ export async function seedMetricsFixture(db: Database): Promise<Fixture> {
     text: 'An answer that is forty characters long.',
     searchCalls: 2,
   });
-  ids[2] = await answer(r1, prompt.one, 'openai', 2, {
+  ids[2] = await answer(db, r1, prompt.one, 'openai', 2, {
     names: [B, A],
     searchCalls: 4,
   });
-  ids[3] = await answer(r1, prompt.one, 'google', 1, {
+  ids[3] = await answer(db, r1, prompt.one, 'google', 1, {
     names: [A, B],
     cites: [
       ['youtube.com', null],
       ['g2.com', null],
     ],
   });
-  ids[4] = await answer(r1, prompt.one, 'google', 2, { names: [B] });
-  ids[5] = await answer(r1, prompt.two, 'openai', 1, {
+  ids[4] = await answer(db, r1, prompt.one, 'google', 2, { names: [B] });
+  ids[5] = await answer(db, r1, prompt.two, 'openai', 1, {
     names: [C, A],
     cites: [['reddit.com', null]],
   });
-  ids[6] = await answer(r1, prompt.two, 'openai', 2);
-  ids[7] = await answer(r1, prompt.two, 'google', 1, { names: [C] });
-  ids[8] = await answer(r1, prompt.two, 'google', 2);
-  ids[9] = await answer(r2, prompt.one, 'openai', 1, {
+  ids[6] = await answer(db, r1, prompt.two, 'openai', 2);
+  ids[7] = await answer(db, r1, prompt.two, 'google', 1, { names: [C] });
+  ids[8] = await answer(db, r1, prompt.two, 'google', 2);
+  ids[9] = await answer(db, r2, prompt.one, 'openai', 1, {
     names: [A],
     cites: [['alpha.example', A]],
   });
-  ids[10] = await answer(r2, prompt.one, 'google', 1, { parsed: false });
-  ids[11] = await answer(r2, prompt.two, 'openai', 1, { names: [B, C] });
-  ids[12] = await answer(r2, prompt.two, 'google', 1, { names: [A, C, B] });
+  ids[10] = await answer(db, r2, prompt.one, 'google', 1, { parsed: false });
+  ids[11] = await answer(db, r2, prompt.two, 'openai', 1, { names: [B, C] });
+  ids[12] = await answer(db, r2, prompt.two, 'google', 1, { names: [A, C, B] });
 
-  await answer(otherRun!.id, elsewhere!.id, 'openai', 1, {
+  await answer(db, otherRun!.id, elsewhere!.id, 'openai', 1, {
     names: [foreign!.id],
     cites: [['reddit.com', null]],
   });
@@ -263,4 +279,38 @@ export async function seedMetricsFixture(db: Database): Promise<Fixture> {
     prompt,
     answer: ids,
   };
+}
+
+/** Adds run 3 of the table above to a seeded fixture, and its answers to `f.answer`. */
+export async function seedThirdDay(db: Database, f: Fixture): Promise<void> {
+  const [run] = await db
+    .insert(runs)
+    .values({
+      projectId: f.projectId,
+      slot: new Date(`${DAY_THREE}T06:00:00Z`),
+      trigger: 'schedule',
+      status: 'done',
+      samplesPerPrompt: 2,
+    })
+    .returning();
+  const runId = run!.id;
+  const { alpha: A, beta: B } = f.brand;
+
+  f.answer[13] = await answer(db, runId, f.prompt.one, 'openai', 1, {
+    names: [A, B],
+  });
+  f.answer[14] = await answer(db, runId, f.prompt.two, 'openai', 1, {
+    names: [A, B],
+    cites: [
+      // The parser stores no domain for a URL it cannot read.
+      ['', null],
+      ['blog.example', null],
+    ],
+  });
+  f.answer[15] = await answer(db, runId, f.prompt.two, 'openai', 2, {
+    names: [B, A],
+  });
+  f.answer[16] = await answer(db, runId, f.prompt.two, 'google', 1, {
+    names: [B],
+  });
 }

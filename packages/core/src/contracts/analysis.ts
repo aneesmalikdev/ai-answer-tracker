@@ -12,8 +12,12 @@ import * as z from 'zod';
  * Raise this when the instructions, the output fields, or their meaning
  * change. Every analysis stores the version that produced it, and a backfill
  * sends every answer below the current version through the queue again.
+ *
+ * 2 (11 December 2026): a quote is compared on its letters and digits, a
+ * product that carries a tracked brand's name is no longer an "other"
+ * product, and the instructions say so.
  */
-export const ANALYSIS_VERSION = 1;
+export const ANALYSIS_VERSION = 2;
 
 /**
  * How the answer speaks about a brand.
@@ -83,14 +87,18 @@ export const MentionAnalysisSchema = z.object({
   /** Who or what the answer says the brand suits, in a few words. Null when it does not say. */
   bestFor: z.string().min(1).max(BEST_FOR_MAX_LENGTH).nullable(),
   /**
-   * The words of the answer the reading rests on. Kept only when they are
-   * found in the answer's text; null otherwise.
+   * The words of the answer the reading rests on. Kept only when their
+   * letters and digits are found in the answer's text, in the same order;
+   * null otherwise.
    */
   evidence: z.string().min(1).max(EVIDENCE_MAX_LENGTH).nullable(),
 });
 export type MentionAnalysis = z.infer<typeof MentionAnalysisSchema>;
 
-/** A product the answer names that the project does not track. */
+/**
+ * A product the answer names that the project does not track. A plan or a
+ * product line of a tracked brand is not one: its name carries the brand's.
+ */
 export const OtherProductSchema = z.object({
   /** As the answer spells it. */
   name: z.string().min(1).max(BEST_FOR_MAX_LENGTH),
@@ -114,7 +122,10 @@ export type AnalysisProvider = (typeof ANALYSIS_PROVIDERS)[number];
 export interface AnalyserInput {
   /** `responses.answer_text`. */
   text: string;
-  /** The names of the tracked brands the parser found in the answer, in order. */
+  /**
+   * The tracked brands the parser found in the answer, in order, each under
+   * the name or alias the answer writes.
+   */
   products: string[];
 }
 

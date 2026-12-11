@@ -301,6 +301,28 @@ describe('GET /responses', () => {
     expect((await list('?from=2026-12-03')).total).toBe(0);
   });
 
+  it('answers 400 for a day in the year 0000, which PostgreSQL does not have', async () => {
+    for (const query of ['?from=0000-01-01', '?to=0000-12-31']) {
+      const response = await app.inject({
+        method: 'GET',
+        url: `/responses${query}`,
+      });
+
+      expect(response.statusCode).toBe(400);
+      expect(ApiErrorSchema.parse(response.json()).error.issues).toEqual([
+        {
+          path: query.slice(1, query.indexOf('=')),
+          message: 'There is no year 0000.',
+        },
+      ]);
+    }
+  });
+
+  it('takes the first and the last day the date format allows', async () => {
+    // The day after 9999-12-31 is in the year 10000.
+    expect((await list('?from=0001-01-01&to=9999-12-31')).total).toBe(7);
+  });
+
   it('pages with the cursor, and counts every page in total', async () => {
     const first = await list('?limit=3');
     expect(first.items.map((item) => item.id)).toEqual([7, 6, 5]);

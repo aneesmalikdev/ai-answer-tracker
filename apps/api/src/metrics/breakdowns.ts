@@ -489,12 +489,14 @@ export async function brandDetail(
           leaderBrandId: prompt.leader?.brandId ?? null,
         };
       })
-      // The best prompt first. The sort is stable, so prompts that tie stay
-      // in id order.
+      // The best prompt first: the highest mention rate, not the most
+      // mentions, because prompts differ in how many answers they have. The
+      // sort is stable, so prompts that tie stay in id order.
       .sort(
         (a, b) =>
-          b.mentionRate.count - a.mentionRate.count ||
-          // Equal counts above zero: both have an average position.
+          // Every prompt listed has answers, so every rate has a value.
+          (b.mentionRate.value ?? 0) - (a.mentionRate.value ?? 0) ||
+          // Equal rates above zero: both have an average position.
           (a.averagePosition.value ?? 0) - (b.averagePosition.value ?? 0),
       ),
     together: matrix.brands

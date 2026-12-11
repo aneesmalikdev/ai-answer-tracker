@@ -3,7 +3,14 @@
 import { createTestDatabase, type TestDatabase } from '@tracker/db/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { sourceKind, sources } from './sources.ts';
-import { DAY_TWO, rate, seedMetricsFixture, type Fixture } from './testing.ts';
+import {
+  DAY_THREE,
+  DAY_TWO,
+  rate,
+  seedMetricsFixture,
+  seedThirdDay,
+  type Fixture,
+} from './testing.ts';
 
 let t: TestDatabase;
 let f: Fixture;
@@ -171,6 +178,34 @@ describe('sources', () => {
       await sources(t.db, f.projectId, { brandId: f.foreignBrandId }),
     ).toBeNull();
     expect(await sources(t.db, f.projectId, { brandId: 999_999 })).toBeNull();
+  });
+});
+
+describe('sources, with a citation that has no domain', () => {
+  let third: TestDatabase;
+  let g: Fixture;
+
+  beforeAll(async () => {
+    third = await createTestDatabase();
+    g = await seedMetricsFixture(third.db);
+    await seedThirdDay(third.db, g);
+  });
+  afterAll(async () => {
+    await third.drop();
+  });
+
+  it('counts the citation under other, and lists no domain for it', async () => {
+    const result = (await sources(third.db, g.projectId, {
+      from: DAY_THREE,
+    }))!;
+
+    // Answer 14 cites a URL with no domain, and blog.example.
+    expect(result.citedAnswers).toEqual(rate(1, 4));
+    expect(result.citations).toBe(2);
+    expect(result.kinds.map((k) => k.citations)).toEqual([0, 0, 0, 0, 2]);
+    expect(
+      result.domains.map((d) => [d.domain, d.kind, d.citations, d.answers]),
+    ).toEqual([['blog.example', 'other', 1, rate(1, 4)]]);
   });
 });
 

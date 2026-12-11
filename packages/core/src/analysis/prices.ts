@@ -17,7 +17,18 @@ export interface AnalysisPrice {
   sourceUrl: string;
 }
 
-export const ANALYSIS_PRICES: readonly AnalysisPrice[] = [];
+export const ANALYSIS_PRICES: readonly AnalysisPrice[] = [
+  {
+    // Paid tier, standard. The output price covers thinking tokens, which
+    // the adapter adds to the output count.
+    provider: 'gemini',
+    model: 'gemini-3.5-flash-lite',
+    inputUsdPerMTok: 0.3,
+    outputUsdPerMTok: 2.5,
+    checkedOn: '2026-12-11',
+    sourceUrl: 'https://aistudio.google.com/docs/pricing',
+  },
+];
 
 /** The estimated cost of one call in US dollars, or null when the model has no price. */
 export function analysisCostUsd(

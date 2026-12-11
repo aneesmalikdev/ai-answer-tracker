@@ -1,7 +1,7 @@
 import rateLimit from '@fastify/rate-limit';
 import type { Database } from '@tracker/db';
 import Fastify, { type FastifyInstance } from 'fastify';
-import { notFoundBody, registerErrorHandlers } from './errors.ts';
+import { badUrlReply, notFoundBody, registerErrorHandlers } from './errors.ts';
 import { metricsRoutes } from './routes/metrics.ts';
 import { projectRoutes } from './routes/projects.ts';
 import { responseRoutes } from './routes/responses.ts';
@@ -34,6 +34,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     // but Google's front end can reach a Cloud Run container. Fastify no
     // longer accepts a plain hop count, for that reason.
     trustProxy: (_address, hop) => hop === 0,
+    frameworkErrors: badUrlReply,
   });
   registerErrorHandlers(app);
 
@@ -43,7 +44,10 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     timeWindow: '1 minute',
   });
   app.setNotFoundHandler({ preHandler: app.rateLimit() }, (request, reply) =>
-    reply.code(404).send(notFoundBody(request.method, request.url)),
+    reply
+      .code(404)
+      .header('cache-control', 'no-store')
+      .send(notFoundBody(request.method, request.url)),
   );
 
   // Liveness only: it answers while the process runs and does not touch the

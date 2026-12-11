@@ -28,20 +28,38 @@
 #   infra/setup.sh analyse     # sends stored answers to the model stage
 #
 # The model stage (a language model reads each parsed answer) is off until
-# ANALYSIS_PROVIDER and ANALYSIS_MODEL are set. To turn it on:
+# the worker has a provider. To turn it on, or to change its model or budget,
+# export all three settings and run:
 #
 #   export ANALYSIS_PROVIDER=gemini ANALYSIS_MODEL=<model id>
+#   export ANALYSIS_DAILY_BUDGET_USD=<the stage's daily cap in US dollars>
 #   infra/setup.sh secrets accounts queue worker analyse
 #
-# A paid model spends money: set ANALYSIS_DAILY_BUDGET_USD with it.
+# The worker step refuses a provider without a budget, before anything is
+# changed. A free model needs one too: any amount above 0. The step ends by
+# printing the provider, model and budget the worker has.
 #
 # Every step can run again: it creates what is missing and updates the rest.
 # To deploy a new commit, after committing it:
 #
 #   infra/setup.sh image migrate api worker collector web
 #
+# With ANALYSIS_PROVIDER not set, this keeps the worker's model stage as it is.
+#
 # Several steps run in the order given and stop at the first that fails. A
 # deploy step refuses to run until the image step has pushed this commit.
+#
+# The secrets step asks for a key only while its secret has no value. It never
+# replaces a key. To replace one, type this yourself, paste the new key, and
+# press Ctrl-D twice (Enter would store a line break with the key):
+#
+#   gcloud secrets versions add <secret> --data-file=-
+#
+# The collector job reads the newest version at its next run. A service reads
+# it whenever a new instance starts, and a running instance keeps the old
+# value. So run `infra/setup.sh worker` after replacing a key the worker uses,
+# and `infra/setup.sh api` after replacing admin-key: the new key is then in
+# use at once.
 #
 # Needs gcloud, logged in as a project owner, and Docker.
 #
@@ -71,16 +89,19 @@ export CLOUDSDK_CORE_PROJECT="$PROJECT_ID"
 
 # The model stage. Leave ANALYSIS_PROVIDER unset to keep what the worker has;
 # `off` turns the stage off. `gemini` uses the Gemini key; `openrouter` has
-# its own. The queue sends ANALYSE_PER_SECOND tasks a second at most: 0.2 is
-# 12 a minute, under the 20 a minute OpenRouter gives a free model. Raise it
-# for a paid model.
+# its own. A provider needs ANALYSIS_MODEL and ANALYSIS_DAILY_BUDGET_USD with
+# it; without a provider those two are ignored. The queue sends
+# ANALYSE_PER_SECOND tasks a second at most: 0.2 is 12 a minute, under the 20
+# a minute OpenRouter gives a free model. Raise it for a paid model.
 ANALYSIS_PROVIDER="${ANALYSIS_PROVIDER:-}"
 ANALYSIS_MODEL="${ANALYSIS_MODEL:-}"
 ANALYSIS_DAILY_BUDGET_USD="${ANALYSIS_DAILY_BUDGET_USD:-}"
 ANALYSE_PER_SECOND="${ANALYSE_PER_SECOND:-0.2}"
 ANALYSE_QUEUE=analyse
-# 30 deliveries, waiting 30 seconds to an hour between them: about 23 hours,
-# so a task outlasts a free model's daily limit.
+# 30 deliveries, waiting 30 seconds to an hour between them, last about 23
+# hours. That is less than a day: a task first refused early in the day by a
+# daily limit can get its last delivery before the limit resets. Its reading
+# is then marked failed, and the analyse step sends it again.
 ANALYSE_MAX_ATTEMPTS=30
 
 # The parse queue's limits. The worker gets PARSE_MAX_ATTEMPTS, so it knows a
@@ -138,6 +159,24 @@ case "$ANALYSIS_PROVIDER" in
   '' | off | gemini | openrouter) ;;
   *) die "ANALYSIS_PROVIDER must be gemini, openrouter, or off" ;;
 esac
+# The worker does not start with a budget that is not a number, such as `$2`.
+# Stop here, before a revision that cannot start is made.
+PLAIN_NUMBER='^[0-9]+(\.[0-9]+)?$'
+[[ -z "$ANALYSIS_DAILY_BUDGET_USD" || "$ANALYSIS_DAILY_BUDGET_USD" =~ $PLAIN_NUMBER ]] ||
+  die "ANALYSIS_DAILY_BUDGET_USD must be a plain number of US dollars, such as 2 or 0.5"
+
+# Stops unless a provider comes with its model and its daily budget. Sending
+# an empty budget would remove the cap the worker has.
+require_stage_settings() {
+  analysis_on || return 0
+  [[ -n "$ANALYSIS_MODEL" ]] || die "set ANALYSIS_MODEL with ANALYSIS_PROVIDER"
+  [[ -n "$ANALYSIS_DAILY_BUDGET_USD" ]] ||
+    die "set ANALYSIS_DAILY_BUDGET_USD, the model stage's daily cap in US dollars, with ANALYSIS_PROVIDER. A free model needs one too: any amount above 0"
+  # The worker stops calling the model once the day's cost reaches the budget,
+  # and with 0 that is at once.
+  [[ ! "$ANALYSIS_DAILY_BUDGET_USD" =~ ^[0.]+$ ]] ||
+    die "ANALYSIS_DAILY_BUDGET_USD is 0, which refuses every call. ANALYSIS_PROVIDER=off turns the stage off"
+}
 
 # Each secret is named after its variable: OPENAI_API_KEY is openai-api-key.
 secret_name() {
@@ -148,19 +187,33 @@ engine_list() {
   echo "$ENGINES" | tr ',' ' '
 }
 
+# Checked once, here too: the steps call key_variable inside $(...), where a
+# failure does not stop the script.
+for engine in $(engine_list); do
+  key_variable "$engine" >/dev/null
+done
+
 ensure_secret() {
   gcloud secrets describe "$1" >/dev/null 2>&1 ||
     gcloud secrets create "$1" --replication-policy=automatic
 }
 
+# True when the secret has an enabled version. A failed call stops the script:
+# read as "no value", it would make the secrets step store a new admin key.
+# The `|| die` is needed because the callers use this as a condition, where
+# `set -e` does not apply.
 has_value() {
-  [[ -n "$(gcloud secrets versions list "$1" --filter=state:enabled \
-    --limit=1 --format='value(name)')" ]]
+  local versions
+  versions="$(gcloud secrets versions list "$1" --filter=state:enabled \
+    --limit=1 --format='value(name)')" ||
+    die "could not list the versions of the secret $1"
+  [[ -n "$versions" ]]
 }
 
 # Stores a value as the secret's newest version. The value goes through stdin,
 # so it is not in the command line or the shell history.
 store_secret() {
+  [[ -n "$2" ]] || die "there is no value to store in the secret $1"
   printf '%s' "$2" | gcloud secrets versions add "$1" --data-file=-
 }
 
@@ -171,10 +224,55 @@ grant_secret() {
     --role=roles/secretmanager.secretAccessor >/dev/null
 }
 
-# The worker's URL, or nothing when it is not deployed yet.
-worker_url() {
+# The URL of a Cloud Run service, or nothing when it is not deployed yet.
+# `list` succeeds with no rows for a service that does not exist, so a failed
+# call stops the script and is not taken for a missing service.
+service_url() {
+  local url
+  url="$(gcloud run services list --region="$REGION" \
+    --filter="metadata.name=$1" --format='value(status.url)')" ||
+    die "could not look up the service $1"
+  echo "$url"
+}
+
+# The worker's image, its newest and its serving revision, and its plain
+# environment variables, read with one call. Each line is one variable:
+# image, newest revision, serving revision, name, value, with tabs between.
+worker_settings() {
   gcloud run services describe tracker-worker --region="$REGION" \
-    --format='value(status.url)' 2>/dev/null || true
+    --flatten='spec.template.spec.containers[0].env[]' \
+    --format='value(spec.template.spec.containers[0].image,status.latestCreatedRevisionName,status.latestReadyRevisionName,spec.template.spec.containers[0].env.name,spec.template.spec.containers[0].env.value)'
+}
+
+# One field of what worker_settings printed: `image`, `newest`, `serving`, or
+# the value of the environment variable named.
+worker_setting() {
+  awk -F '\t' -v want="$2" '
+    want == "image" { print $1; exit }
+    want == "newest" { print $2; exit }
+    want == "serving" { print $3; exit }
+    $4 == want { print $5; exit }
+  ' <<<"$1"
+}
+
+# Prints the model stage settings the worker has now. It only reports, so a
+# failed call does not stop a deploy.
+report_stage() {
+  local settings provider model budget
+  if ! settings="$(worker_settings)"; then
+    echo "Could not read the worker's model stage settings." >&2
+    return 0
+  fi
+  provider="$(worker_setting "$settings" ANALYSIS_PROVIDER)"
+  model="$(worker_setting "$settings" ANALYSIS_MODEL)"
+  budget="$(worker_setting "$settings" ANALYSIS_DAILY_BUDGET_USD)"
+  if [[ -z "$provider" ]]; then
+    echo "Model stage: off. The worker has no ANALYSIS_PROVIDER."
+  elif [[ -n "$budget" ]]; then
+    echo "Model stage: provider $provider, model $model, daily budget $budget US dollars."
+  else
+    echo "Model stage: provider $provider, model $model, NO daily budget. Export ANALYSIS_PROVIDER, ANALYSIS_MODEL and ANALYSIS_DAILY_BUDGET_USD, then run the worker step again."
+  fi
 }
 
 # The settings a process needs to enqueue through Cloud Tasks.
@@ -209,7 +307,11 @@ step_database() {
   # the Cloud SQL Auth Proxy, both checked by IAM, can reach it.
   # The postgres user gets a random password that is not kept; the app has
   # its own user. Reset it with `gcloud sql users set-password` if needed.
-  gcloud sql instances describe "$INSTANCE" >/dev/null 2>&1 ||
+  if ! gcloud sql instances describe "$INSTANCE" >/dev/null 2>&1; then
+    # Made first, on its own line: a failed openssl must not leave the
+    # instance with an empty password.
+    local root_password
+    root_password="$(openssl rand -hex 24)"
     gcloud sql instances create "$INSTANCE" \
       --database-version=POSTGRES_18 \
       --edition=enterprise \
@@ -221,7 +323,8 @@ step_database() {
       --assign-ip \
       --backup-start-time=02:00 \
       --deletion-protection \
-      --root-password="$(openssl rand -hex 24)"
+      --root-password="$root_password"
+  fi
 
   gcloud sql databases describe tracker --instance="$INSTANCE" \
     >/dev/null 2>&1 ||
@@ -230,8 +333,11 @@ step_database() {
   # The app's password exists only here and in the database-url secret. It is
   # hex, so it needs no escaping in a URL.
   ensure_secret database-url
-  if ! gcloud sql users list --instance="$INSTANCE" --format='value(name)' |
-    grep -qx tracker; then
+  # Read first, on its own line: a failed list must not look like a missing
+  # user, or the app's user would get a new password.
+  local users
+  users="$(gcloud sql users list --instance="$INSTANCE" --format='value(name)')"
+  if ! grep -qx tracker <<<"$users"; then
     local password
     password="$(openssl rand -hex 24)"
     gcloud sql users create tracker --instance="$INSTANCE" \
@@ -246,9 +352,15 @@ step_database() {
 
 step_secrets() {
   ensure_secret admin-key
-  has_value admin-key || store_secret admin-key "$(openssl rand -hex 32)"
+  if ! has_value admin-key; then
+    local admin_key
+    admin_key="$(openssl rand -hex 32)"
+    store_secret admin-key "$admin_key"
+  fi
   echo "Read the admin key with: gcloud secrets versions access latest --secret=admin-key"
 
+  # A key that has a value is left as it is. The top of this file says how to
+  # replace one.
   local engine name value
   for engine in $(engine_list); do
     name="$(secret_name "$(key_variable "$engine")")"
@@ -320,7 +432,9 @@ step_accounts() {
 
 step_image() {
   # The image is tagged with the commit, so it must hold exactly that commit.
-  [[ -z "$(git status --porcelain)" ]] ||
+  local changes
+  changes="$(git status --porcelain)"
+  [[ -z "$changes" ]] ||
     die "the working tree has changes; commit them first, then run the image step again"
   gcloud auth configure-docker "$REGION-docker.pkg.dev" --quiet
   # Cloud Run runs linux/amd64 images.
@@ -370,12 +484,13 @@ step_seed() {
 
 # Runs one of the two backfill commands as a Cloud Run job, under the
 # collector's account, which may read the database and add tasks. It gets no
-# provider key: the worker does the work.
+# provider key: the worker does the work. It adds one task at a time and is
+# not started again when it is stopped, so it gets an hour.
 backfill_job() {
   local job="$1" script="$2"
   require_image "$IMAGE"
   local worker
-  worker="$(worker_url)"
+  worker="$(service_url tracker-worker)"
   [[ -n "$worker" ]] || die "deploy the worker first"
 
   gcloud run jobs deploy "$job" \
@@ -388,7 +503,7 @@ backfill_job() {
     --command=node \
     --args="$script" \
     --max-retries=0 \
-    --task-timeout=10m
+    --task-timeout=1h
   gcloud run jobs execute "$job" --region="$REGION" --wait
 }
 
@@ -403,6 +518,28 @@ step_analyse() {
   # ANALYSIS_VERSION through its queue: after turning the stage on, after
   # raising ANALYSIS_VERSION, and after a parse backfill has finished. The
   # queue is slow, so the readings arrive over minutes or hours.
+  #
+  # Four checks come first. With the stage off, the worker answers every task
+  # "disabled" and the tasks are used up. Without a daily budget the paid
+  # readings have no cap. A worker of an older commit refuses tasks from
+  # newer code, so nothing would be read. And a revision that failed to start
+  # leaves the one before it serving.
+  local settings provider budget image newest serving
+  settings="$(worker_settings)" ||
+    die "could not read the worker service; deploy the worker first"
+  provider="$(worker_setting "$settings" ANALYSIS_PROVIDER)"
+  budget="$(worker_setting "$settings" ANALYSIS_DAILY_BUDGET_USD)"
+  image="$(worker_setting "$settings" image)"
+  newest="$(worker_setting "$settings" newest)"
+  serving="$(worker_setting "$settings" serving)"
+  [[ -n "$provider" ]] ||
+    die "the worker has no ANALYSIS_PROVIDER, so the model stage is off. Turn it on with the worker step first"
+  [[ -n "$budget" ]] ||
+    die "the worker has no ANALYSIS_DAILY_BUDGET_USD, so the model stage has no cap. Export ANALYSIS_PROVIDER, ANALYSIS_MODEL and ANALYSIS_DAILY_BUDGET_USD, then run the worker step first"
+  [[ "$image" == "$IMAGE" ]] ||
+    die "the worker runs ${image:-no image}, and this commit is $IMAGE. Deploy this commit first: infra/setup.sh worker"
+  [[ "$newest" == "$serving" ]] ||
+    die "the worker's newest revision $newest is not the one serving (${serving:-none}). Run the worker step again"
   backfill_job tracker-analyse-backfill packages/core/src/cli/analyse-backfill.ts
 }
 
@@ -439,7 +576,8 @@ step_queue() {
 
   # The model stage's queue is slow on purpose: a provider's rate limit, not
   # the worker, decides how fast answers can be read. A failed task waits
-  # longer each time, up to an hour, so a daily limit is waited out.
+  # longer each time, up to an hour, for about 23 hours in all (see
+  # ANALYSE_MAX_ATTEMPTS).
   verb=create
   gcloud tasks queues describe "$ANALYSE_QUEUE" --location="$REGION" \
     >/dev/null 2>&1 && verb=update
@@ -466,6 +604,8 @@ step_queue() {
 }
 
 step_worker() {
+  # Also checked before the first step runs, at the end of this file.
+  require_stage_settings
   require_image "$IMAGE"
   # Private: a request needs an identity token of an account with the invoker
   # role, and only the tasks account has it. One instance and 8 requests at
@@ -494,26 +634,34 @@ step_worker() {
     --role=roles/run.invoker >/dev/null
 
   # The sweeper enqueues tasks that come back to this service, so it needs
-  # its own URL, which exists only after the first deploy.
+  # its own URL, which exists only after the first deploy. The worker does
+  # not start with an empty WORKER_URL, so an empty one is never sent.
+  local url
+  url="$(service_url tracker-worker)"
+  [[ -n "$url" ]] ||
+    die "could not read the worker's URL; run the worker step again"
   gcloud run services update tracker-worker \
     --region="$REGION" \
-    --update-env-vars="PARSE_MAX_ATTEMPTS=$PARSE_MAX_ATTEMPTS,ANALYSE_MAX_ATTEMPTS=$ANALYSE_MAX_ATTEMPTS,$(queue_env "$(worker_url)")"
+    --update-env-vars="PARSE_MAX_ATTEMPTS=$PARSE_MAX_ATTEMPTS,ANALYSE_MAX_ATTEMPTS=$ANALYSE_MAX_ATTEMPTS,$(queue_env "$url")"
 
-  # The model stage. With ANALYSIS_PROVIDER unset, the worker keeps the
-  # settings it has.
+  # The model stage. With ANALYSIS_PROVIDER unset, no ANALYSIS_ setting is
+  # sent and the worker keeps the ones it has. With a provider, all three are
+  # sent; require_stage_settings has checked that none is empty.
   if [[ "$ANALYSIS_PROVIDER" == off ]]; then
     gcloud run services update tracker-worker \
       --region="$REGION" \
       --remove-env-vars=ANALYSIS_PROVIDER,ANALYSIS_MODEL,ANALYSIS_DAILY_BUDGET_USD
   elif analysis_on; then
-    [[ -n "$ANALYSIS_MODEL" ]] || die "set ANALYSIS_MODEL with ANALYSIS_PROVIDER"
     local variable
     variable="$(analysis_key_variable)"
     gcloud run services update tracker-worker \
       --region="$REGION" \
       --update-env-vars="ANALYSIS_PROVIDER=$ANALYSIS_PROVIDER,ANALYSIS_MODEL=$ANALYSIS_MODEL,ANALYSIS_DAILY_BUDGET_USD=$ANALYSIS_DAILY_BUDGET_USD" \
       --update-secrets="$variable=$(secret_name "$variable"):latest"
+  elif [[ -n "$ANALYSIS_MODEL$ANALYSIS_DAILY_BUDGET_USD" ]]; then
+    echo "ANALYSIS_PROVIDER is not set, so ANALYSIS_MODEL and ANALYSIS_DAILY_BUDGET_USD were not sent."
   fi
+  report_stage
 }
 
 step_collector() {
@@ -532,7 +680,7 @@ step_collector() {
   # it, answers wait unparsed.
   local env_vars="ENGINE_MODE=live,DAILY_BUDGET_USD=$budget"
   local worker
-  worker="$(worker_url)"
+  worker="$(service_url tracker-worker)"
   if [[ -n "$worker" ]]; then
     env_vars="$env_vars,$(queue_env "$worker")"
   else
@@ -583,7 +731,7 @@ step_sweeper() {
   # Every 10 minutes the worker enqueues answers whose parse task was never
   # created. The call signs in as the tasks account, like a task.
   local worker
-  worker="$(worker_url)"
+  worker="$(service_url tracker-worker)"
   [[ -n "$worker" ]] || die "deploy the worker first"
 
   local verb=create
@@ -604,8 +752,7 @@ step_web() {
   # Public, like the API. It holds no secret and has no database access: it
   # reads everything from the API's public routes.
   local api
-  api="$(gcloud run services describe tracker-api --region="$REGION" \
-    --format='value(status.url)' 2>/dev/null || true)"
+  api="$(service_url tracker-api)"
   [[ -n "$api" ]] || die "deploy the api first"
 
   gcloud run deploy tracker-web \
@@ -632,9 +779,11 @@ step_web() {
 STEPS="apis registry database secrets accounts image migrate seed api queue worker collector schedule sweeper web backfill analyse"
 
 [[ $# -gt 0 ]] || die "give one or more steps, in order: $STEPS"
-# Check every name before running anything.
+# Check every name before running anything, and the worker step's settings:
+# a missing budget must stop the run before an earlier step changes something.
 for step in "$@"; do
   [[ " $STEPS " == *" $step "* ]] || die "unknown step '$step'. Steps: $STEPS"
+  [[ "$step" != worker ]] || require_stage_settings
 done
 # Several steps run in the order given and stop at the first that fails.
 for step in "$@"; do

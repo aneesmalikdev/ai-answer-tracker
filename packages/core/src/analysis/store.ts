@@ -12,7 +12,7 @@ import {
   runs,
   type Database,
 } from '@tracker/db';
-import { asc, eq, gte, ne, sql } from 'drizzle-orm';
+import { asc, DrizzleQueryError, eq, gte, ne, sql } from 'drizzle-orm';
 import {
   ANALYSIS_VERSION,
   type AnswerAnalyser,
@@ -21,7 +21,7 @@ import { EngineError } from '../contracts/engine.ts';
 import type { TaskQueue } from '../contracts/queue.ts';
 import { utcDayStart } from '../collector/budget.ts';
 import { enqueueAnalysis } from '../queue/analyse-task.ts';
-import { checkReply } from './check.ts';
+import { checkReply, cleanText } from './check.ts';
 import { analysisCostUsd, type AnalysisPrice } from './prices.ts';
 
 export type AnalyseOutcome =
@@ -70,8 +70,43 @@ export async function analysisSpentUsdSince(
  * dedupe key makes that rare.
  *
  * Rejects with an EngineError when the call fails, the reply cannot be
- * trusted, or today's budget is spent. Nothing is written then.
+ * trusted, today's budget is spent, or the task asks for a newer
+ * ANALYSIS_VERSION than this code has. Nothing is written then.
  */
+const escapeRegExp = (text: string) =>
+  text.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
+
+/**
+ * A brand's name as the answer writes it where the parser first found it:
+ * the name or the alias that starts at `offset`, an offset into the answer
+ * in NFKC form as the parser stores it. The longest form wins, as in the
+ * parser. Falls back to the brand's name.
+ *
+ * The model is told to judge only what the answer says. Given "SE Ranking"
+ * for an answer that only writes "SE Visible", it finds nothing to describe.
+ */
+export function writtenName(
+  text: string,
+  offset: number,
+  brand: { name: string; aliases: readonly string[]; caseSensitive: boolean },
+): string {
+  const rest = text.normalize('NFKC').slice(offset);
+  const forms = [brand.name, ...brand.aliases].sort(
+    (a, b) => b.length - a.length,
+  );
+  for (const form of forms) {
+    const words = form.normalize('NFKC').trim().split(/\s+/u).filter(Boolean);
+    if (words.length === 0) continue;
+    const pattern = new RegExp(
+      `^${words.map(escapeRegExp).join(String.raw`\s+`)}(?![\\p{L}\\p{N}])`,
+      brand.caseSensitive ? 'u' : 'iu',
+    );
+    const match = pattern.exec(rest);
+    if (match) return match[0].replace(/\s+/gu, ' ');
+  }
+  return brand.name;
+}
+
 export async function analyseResponse(
   db: Database,
   analyser: AnswerAnalyser,
@@ -102,7 +137,13 @@ export async function analyseResponse(
 
   // The brands the parser found, in the order the answer names them.
   const named = await db
-    .select({ id: brands.id, name: brands.name })
+    .select({
+      id: brands.id,
+      name: brands.name,
+      aliases: brands.aliases,
+      caseSensitive: brands.caseSensitive,
+      firstOffset: mentions.firstOffset,
+    })
     .from(mentions)
     .innerJoin(brands, eq(brands.id, mentions.brandId))
     .where(eq(mentions.responseId, responseId))
@@ -128,6 +169,15 @@ export async function analyseResponse(
     if (named.every((brand) => have.has(brand.id))) return 'already_analysed';
   }
 
+  // A task from newer code waits for the newer worker. Read here, the answer
+  // would be stored with this version and every backfill would pay for it again.
+  if (wantedVersion > ANALYSIS_VERSION) {
+    throw new EngineError(
+      'retryable',
+      `The task asks for analysis version ${wantedVersion}; this worker reads with version ${ANALYSIS_VERSION}`,
+    );
+  }
+
   if (opts.dailyBudgetUsd !== undefined) {
     const today = utcDayStart(now());
     const spent = await analysisSpentUsdSince(db, today);
@@ -141,20 +191,31 @@ export async function analyseResponse(
   }
 
   const tracked = await db
-    .select({ name: brands.name, aliases: brands.aliases })
+    .select({
+      id: brands.id,
+      name: brands.name,
+      aliases: brands.aliases,
+      caseSensitive: brands.caseSensitive,
+    })
     .from(brands)
     .where(eq(brands.projectId, answer.projectId));
 
+  const { answerText } = answer;
   const started = performance.now();
   const reply = await analyser.analyse(
-    { text: answer.answerText, products: named.map((brand) => brand.name) },
+    {
+      text: answerText,
+      products: named.map((brand) =>
+        writtenName(answerText, brand.firstOffset, brand),
+      ),
+    },
     { signal: AbortSignal.timeout(opts.timeoutMs ?? 60_000) },
   );
   const latencyMs = Math.round(performance.now() - started);
   const checked = checkReply(reply.json, {
     text: answer.answerText,
     named,
-    tracked: tracked.flatMap((brand) => [brand.name, ...brand.aliases]),
+    brands: tracked,
   });
 
   const row = {
@@ -205,77 +266,162 @@ export async function analyseResponse(
   return 'analysed';
 }
 
+/** The longest failure message that is stored. */
+const ERROR_MESSAGE_MAX_LENGTH = 500;
+/** How a Drizzle query error's message starts, and where its parameters start. */
+const FAILED_QUERY = 'Failed query: ';
+const QUERY_PARAMS = '\nparams: ';
+
+/**
+ * What is stored about a failure: one line without control characters, cut
+ * to ERROR_MESSAGE_MAX_LENGTH.
+ *
+ * Drizzle's message for a failed query lists the query's parameters, which
+ * hold what the model wrote. They are left out: a database error is
+ * described by PostgreSQL's code and message, or by the start of the query
+ * when only Drizzle's message is given.
+ */
+export function failureMessage(reason: unknown): string {
+  let message: string;
+  if (reason instanceof DrizzleQueryError) {
+    const cause: { code?: unknown; message?: unknown } = reason.cause ?? {};
+    const code = typeof cause.code === 'string' ? ` ${cause.code}` : '';
+    const detail =
+      typeof cause.message === 'string' ? cause.message : 'a query failed';
+    message = `Database error${code}: ${detail}`;
+  } else {
+    try {
+      // An error's message is a string by convention only.
+      const text: unknown = reason instanceof Error ? reason.message : reason;
+      message = typeof text === 'string' ? text : String(text);
+    } catch {
+      // A value that cannot be turned into text.
+      message = '';
+    }
+    if (message.startsWith(FAILED_QUERY)) {
+      const end = message.indexOf(QUERY_PARAMS);
+      const query = message.slice(
+        FAILED_QUERY.length,
+        end === -1 ? undefined : end,
+      );
+      message = `Database error: a query failed: ${cleanText(query).slice(0, 120)}`;
+    }
+  }
+  const safe = cleanText(message).trim().slice(0, ERROR_MESSAGE_MAX_LENGTH);
+  return safe === '' ? 'Unknown error' : safe;
+}
+
 /**
  * Gives up on an answer after its task's last delivery. An answer that
- * already has a finished reading keeps it.
+ * already has a finished reading keeps it; the result says whether a `failed`
+ * row was written.
+ *
+ * `reason` is the error, or its message. What is stored of it is
+ * `failureMessage(reason)`, so its content cannot make this call fail.
  */
 export async function markAnalysisFailed(
   db: Database,
   analyser: Pick<AnswerAnalyser, 'provider'>,
   responseId: number,
-  message: string,
-): Promise<void> {
+  reason: unknown,
+): Promise<boolean> {
   const row = {
     status: 'failed' as const,
     analysisVersion: ANALYSIS_VERSION,
     provider: analyser.provider,
-    errorMessage: message.slice(0, 500),
+    errorMessage: failureMessage(reason),
     analysedAt: new Date(),
   };
-  await db
+  const written = await db
     .insert(analyses)
     .values({ responseId, ...row })
     .onConflictDoUpdate({
       target: analyses.responseId,
       set: row,
       setWhere: ne(analyses.status, 'done'),
-    });
+    })
+    .returning({ responseId: analyses.responseId });
+  return written.length > 0;
 }
 
 export interface AnalysisSweepOptions {
-  /** Only answers parsed at least this long ago: newer ones may have a task on its way. */
+  /**
+   * Only never-read answers parsed at least this long ago: newer ones may
+   * have a task on its way.
+   */
   olderThanMs: number;
   /** The most answers one sweep enqueues. */
   limit?: number;
   /** Only answers with a higher id: the `lastId` of the batch before. */
   afterId?: number;
   /**
-   * Also answers whose reading failed, was made by an older
+   * Also answers that have a reading row which failed, was made by an older
    * ANALYSIS_VERSION, or misses a brand the parser has found since. This is
    * the backfill.
    */
   includeOutdated?: boolean;
-  /** A suffix for the dedupe key, so a backfill can enqueue an answer again. */
+  /**
+   * A suffix for the task name of an answer that has a reading row, so the
+   * backfill can enqueue it again although its earlier task has run. A
+   * never-read answer never gets it: its task keeps the plain name, the one
+   * the parse step and the sweeper use, so the three cannot add two tasks for
+   * one answer.
+   */
   round?: string;
+}
+
+export interface AnalysisSweepResult {
+  /**
+   * Tasks the queue accepted. The queue does not say whether a task is new or
+   * was already there under its name, so this can be more than were added.
+   */
+  enqueued: number;
+  /** How many of `enqueued` are for answers that have a reading row. */
+  outdated: number;
+  /** Tasks the queue could not accept. */
+  failed: number;
+  /** Why the first of the `failed` tasks was not accepted, or null. */
+  firstError: string | null;
+  /** The id of the last answer of this batch, or null when it was empty. */
+  lastId: number | null;
 }
 
 /**
  * Enqueues an analysis task for every parsed answer that still waits for
- * one. Enqueueing an answer whose task already exists is harmless, because
- * the dedupe key is the same.
+ * one. A never-read answer is enqueued under the plain task name, so
+ * enqueueing it while its task exists adds nothing. An answer that has a
+ * reading row is enqueued only with `includeOutdated`, under the name with
+ * the `round`.
  */
 export async function sweepUnanalysed(
   db: Database,
   queue: TaskQueue,
   opts: AnalysisSweepOptions,
-): Promise<{ enqueued: number; failed: number; lastId: number | null }> {
+): Promise<AnalysisSweepResult> {
   const waiting = sql`(
     an.response_id is null
     and a.parsed_at < now() - make_interval(secs => ${opts.olderThanMs / 1000})
   )`;
   const outdated = sql`(
-    an.status = 'failed'
-    or an.analysis_version < ${ANALYSIS_VERSION}
-    or exists (
-      select 1 from mentions m
-      where m.response_id = a.id and not exists (
-        select 1 from mention_analyses ma
-        where ma.response_id = m.response_id and ma.brand_id = m.brand_id
+    an.response_id is not null and (
+      an.status = 'failed'
+      or an.analysis_version < ${ANALYSIS_VERSION}
+      or exists (
+        select 1 from mentions m
+        where m.response_id = a.id and not exists (
+          select 1 from mention_analyses ma
+          where ma.response_id = m.response_id and ma.brand_id = m.brand_id
+        )
       )
     )
   )`;
-  const { rows } = await db.execute<{ id: number; parser_version: number }>(sql`
-    select a.id::int as id, coalesce(a.parser_version, 0) as parser_version
+  const { rows } = await db.execute<{
+    id: number;
+    parser_version: number;
+    has_row: boolean;
+  }>(sql`
+    select a.id::int as id, coalesce(a.parser_version, 0) as parser_version,
+      an.response_id is not null as has_row
     from responses a left join analyses an on an.response_id = a.id
     where a.status = 'ok' and a.parse_status = 'parsed'
       and a.id > ${opts.afterId ?? 0}
@@ -284,15 +430,27 @@ export async function sweepUnanalysed(
     limit ${opts.limit ?? 1000}
   `);
 
-  let enqueued = 0;
-  let failed = 0;
-  for (const { id, parser_version } of rows) {
+  const result: AnalysisSweepResult = {
+    enqueued: 0,
+    outdated: 0,
+    failed: 0,
+    firstError: null,
+    lastId: rows.at(-1)?.id ?? null,
+  };
+  for (const { id, parser_version, has_row } of rows) {
     try {
-      await enqueueAnalysis(queue, id, parser_version, opts.round);
-      enqueued++;
-    } catch {
-      failed++;
+      await enqueueAnalysis(
+        queue,
+        id,
+        parser_version,
+        has_row ? opts.round : undefined,
+      );
+      result.enqueued++;
+      if (has_row) result.outdated++;
+    } catch (error) {
+      result.failed++;
+      result.firstError ??= failureMessage(error);
     }
   }
-  return { enqueued, failed, lastId: rows.at(-1)?.id ?? null };
+  return result;
 }

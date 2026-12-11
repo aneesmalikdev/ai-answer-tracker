@@ -11,9 +11,11 @@ import {
 import { visibility } from './queries.ts';
 import {
   DAY_ONE,
+  DAY_THREE,
   DAY_TWO,
   rate,
   seedMetricsFixture,
+  seedThirdDay,
   type Fixture,
 } from './testing.ts';
 
@@ -494,5 +496,49 @@ describe('one brand', () => {
       await brandDetail(t.db, f.otherProjectId, f.brand.alpha, {}),
     ).toBeNull();
     expect(await brandDetail(t.db, f.projectId, 999_999, {})).toBeNull();
+  });
+});
+
+describe('one brand, when the prompts have different numbers of answers', () => {
+  let uneven: TestDatabase;
+  let g: Fixture;
+
+  beforeAll(async () => {
+    uneven = await createTestDatabase();
+    g = await seedMetricsFixture(uneven.db);
+    await seedThirdDay(uneven.db, g);
+  });
+  afterAll(async () => {
+    await uneven.drop();
+  });
+
+  it('puts the prompt with the higher mention rate first, not the one with more mentions', async () => {
+    const alpha = (await brandDetail(uneven.db, g.projectId, g.brand.alpha, {
+      from: DAY_THREE,
+    }))!;
+
+    expect(
+      alpha.prompts.map((p) => [p.promptId, p.mentionRate, p.averagePosition]),
+    ).toEqual([
+      // Answer 13 names Alpha: 1 of 1.
+      [g.prompt.one, rate(1, 1), { value: 1, n: 1 }],
+      // Answers 14 and 15 name Alpha, first and second; answer 16 does not.
+      [g.prompt.two, rate(2, 3), { value: 1.5, n: 2 }],
+    ]);
+  });
+
+  it('orders prompts with the same rate by average position', async () => {
+    const beta = (await brandDetail(uneven.db, g.projectId, g.brand.beta, {
+      from: DAY_THREE,
+    }))!;
+
+    expect(
+      beta.prompts.map((p) => [p.promptId, p.mentionRate, p.averagePosition]),
+    ).toEqual([
+      // Second, first, and first in answers 14, 15, and 16.
+      [g.prompt.two, rate(3, 3), { value: 4 / 3, n: 3 }],
+      // Second in answer 13.
+      [g.prompt.one, rate(1, 1), { value: 2, n: 1 }],
+    ]);
   });
 });

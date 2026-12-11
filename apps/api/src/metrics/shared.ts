@@ -41,7 +41,9 @@ export function scope(projectId: number, query: MetricsQuery): SQL {
   }
   if (query.to) {
     parts.push(
-      sql`r.slot < ${`${query.to}T00:00:00Z`}::timestamptz + interval '1 day'`,
+      // 24 hours, not 1 day: a day is added in the session's time zone,
+      // which need not be UTC.
+      sql`r.slot < ${`${query.to}T00:00:00Z`}::timestamptz + interval '24 hours'`,
     );
   }
   return sql.join(parts, sql` and `);
@@ -55,7 +57,12 @@ export type Common = Pick<
   'projectId' | 'range' | 'generatedAt' | 'engines'
 >;
 
-/** The fields every metrics response starts with. */
+/**
+ * The fields every metrics response starts with. On every route but
+ * /metrics/pipeline, which counts every finished call, the range is the one
+ * number that counts an answer the parser has not read yet: the contract
+ * defines it over every answer with status `ok`.
+ */
 export async function common(
   db: Database,
   projectId: number,
