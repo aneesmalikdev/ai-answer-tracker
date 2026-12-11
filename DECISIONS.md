@@ -592,5 +592,5 @@ Smaller faults fixed in the same change: error replies no longer carry a public 
 A second review, of the fixes, found 12 smaller points; the two that mattered are the alias rule and the quote's link syntax above.
 
 - **`ANALYSIS_VERSION` is 2.** The rules for what is stored changed, so every answer is read once more.
-- **Left as it is: `range.firstDay` and `range.lastDay` count answers that are not parsed yet.** The contract defines the range over answers with status ok, and the code does that. Changing it means changing the contract's wording.
+- **The date range now covers the same answers as the numbers.** `range.firstDay` and `range.lastDay` counted every answer with status ok, parsed or not, so a page could print a day its charts did not show yet. They now count parsed answers, and the contract's definition of an answer says so. The pipeline route counts calls, so its range covers the days that have a finished call.
 - **Known limit: sentiment, role, strengths, and "best for" cannot be checked against the answer.** Text in an answer that addresses the reading model could steer them. The hand-label check will measure how far the readings can be trusted.

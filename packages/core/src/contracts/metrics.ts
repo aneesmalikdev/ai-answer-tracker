@@ -18,7 +18,9 @@
 // those carries `n`, the number of things it was measured on.
 //
 // Words used below:
-// - An "answer" is a `responses` row with status `ok`.
+// - An "answer" is a `responses` row with status `ok` that the parser has read
+//   (`parse_status` is `parsed`). A row still waiting for the parser, or one
+//   it failed on, is not counted as an answer.
 // - A "day" is the UTC calendar date of the answer's run slot (`runs.slot`), so
 //   every sample of one run falls on the same day.
 // - A "group" is the set of answers of one day, one prompt, and one engine:
@@ -111,6 +113,8 @@ const common = {
   /**
    * The first and last day that have answers inside the requested range. Both
    * are null when there are none. This is the date range the dashboard prints.
+   * On /metrics/pipeline, which counts calls, they are the first and last day
+   * that have a finished call.
    */
   range: z.object({ firstDay: Day.nullable(), lastDay: Day.nullable() }),
   /** When the numbers were computed. Responses are cached for five minutes. */

@@ -23,6 +23,7 @@ import { brands, prompts, type Database } from '@tracker/db';
 import { asc, eq, sql } from 'drizzle-orm';
 import {
   common,
+  FINISHED_CALL,
   DAY,
   jaccard,
   mean,
@@ -334,7 +335,7 @@ export async function pipeline(
   query: MetricsQuery,
 ): Promise<PipelineResponse> {
   const [head, calls, delay] = await Promise.all([
-    common(db, projectId, query),
+    common(db, projectId, query, FINISHED_CALL),
     // One row per engine, and one for all engines, whose engine_id is null.
     db.execute<PipelineRow>(sql`
       select a.engine_id,
@@ -355,7 +356,7 @@ export async function pipeline(
           select count(*)::int as n from call_attempts c
           where c.response_id = a.id
         ) tries
-      where ${scope(projectId, query)} and a.status in ('ok', 'failed')
+      where ${scope(projectId, query)} and ${FINISHED_CALL}
       group by grouping sets ((a.engine_id), ())
     `),
     db.execute<Percentiles>(sql`

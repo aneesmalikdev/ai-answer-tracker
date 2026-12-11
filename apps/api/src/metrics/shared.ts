@@ -52,21 +52,24 @@ export function scope(projectId: number, query: MetricsQuery): SQL {
 /** An answer that counts: the call succeeded and the parser has read it. */
 export const PARSED_ANSWER = sql`a.status = 'ok' and a.parse_status = 'parsed'`;
 
+/** A call that has finished, whatever came of it. /metrics/pipeline counts these. */
+export const FINISHED_CALL = sql`a.status in ('ok', 'failed')`;
+
 export type Common = Pick<
   VisibilityResponse,
   'projectId' | 'range' | 'generatedAt' | 'engines'
 >;
 
 /**
- * The fields every metrics response starts with. On every route but
- * /metrics/pipeline, which counts every finished call, the range is the one
- * number that counts an answer the parser has not read yet: the contract
- * defines it over every answer with status `ok`.
+ * The fields every metrics response starts with. `counted` says which rows
+ * of `responses a` the route counts: the range covers the days that have one,
+ * so the dates a page prints are the dates its numbers come from.
  */
 export async function common(
   db: Database,
   projectId: number,
   query: MetricsQuery,
+  counted: SQL = PARSED_ANSWER,
 ): Promise<Common> {
   const engineRows = await db
     .select({ id: engines.id, label: engines.label, model: engines.model })
@@ -82,7 +85,7 @@ export async function common(
   }>(sql`
     select min(${DAY}) as first_day, max(${DAY}) as last_day
     from responses a join runs r on r.id = a.run_id
-    where ${scope(projectId, query)} and a.status = 'ok'
+    where ${scope(projectId, query)} and ${counted}
   `);
   return {
     projectId,
