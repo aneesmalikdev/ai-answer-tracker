@@ -260,8 +260,10 @@ export const PipelineResponseSchema = z.object({
   /** One entry per engine in `engines`. */
   byEngine: z.array(PipelineStatsSchema.extend({ engineId: EngineIdSchema })),
   /**
-   * Time from `completed_at` to `parsed_at` in milliseconds: how long an
-   * answer waited for the parser. n = parsed answers.
+   * Time from `completed_at` to the first time the parser read the answer,
+   * in milliseconds: how long an answer waited for the parser. `parsed_at`
+   * moves when an answer is parsed again for a new brand, so it is not used.
+   * n = parsed answers.
    */
   parseDelayMs: PercentilesSchema,
 });
@@ -659,9 +661,10 @@ export const PerceptionResponseSchema = z.object({
     }),
   ),
   /**
-   * Products the answers name that the project does not track, most named
-   * first, at most OTHER_PRODUCT_LIMIT. Spellings that differ only in
-   * capitals, spaces, or punctuation are one product.
+   * Products the answers name that the project neither tracks nor ignores,
+   * most named first, at most OTHER_PRODUCT_LIMIT. A name that holds a
+   * tracked brand or an ignored name is left out. Spellings that differ only
+   * in capitals, spaces, or punctuation are one product.
    */
   others: z.array(
     z.object({

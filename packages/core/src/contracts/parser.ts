@@ -6,10 +6,12 @@
 import type { EngineCitation } from './engine.ts';
 
 /**
- * Raise this when the parser's rules change, or when the list of tracked
- * brands changes and stored answers must be read again. Every answer stores
- * the version that parsed it, and a backfill sends every answer below the
- * current version through the queue again.
+ * Raise this when the parser's rules change, or when a tracked brand is
+ * removed and stored answers must be read again. An added brand, or a brand
+ * whose aliases the seed file changed, needs no new version: `pnpm promote`
+ * and `pnpm seed` parse the answers concerned again. Every answer stores the
+ * version that parsed it, and a backfill sends every answer below the current
+ * version through the queue again.
  *
  * 2 (10 December 2026): three brands removed and three added.
  */
