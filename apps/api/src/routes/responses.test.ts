@@ -301,6 +301,16 @@ describe('GET /responses', () => {
     expect((await list('?from=2026-12-03')).total).toBe(0);
   });
 
+  it('filters by the day in the time zone of the query', async () => {
+    // 23:00 UTC on 2 December is 03:00 on 3 December in Dubai; the other
+    // project's run, at 06:00 UTC, stays on 2 December.
+    const dubai = '&tz=Asia%2FDubai';
+    expect((await list(`?from=2026-12-03&to=2026-12-03${dubai}`)).total).toBe(
+      2,
+    );
+    expect((await list(`?to=2026-12-02${dubai}`)).total).toBe(5);
+  });
+
   it('answers 400 for a day in the year 0000, which PostgreSQL does not have', async () => {
     for (const query of ['?from=0000-01-01', '?to=0000-12-31']) {
       const response = await app.inject({

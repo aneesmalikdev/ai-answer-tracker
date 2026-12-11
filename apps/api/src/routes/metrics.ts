@@ -10,7 +10,8 @@
 //   GET /projects/:id/metrics/sources          also takes `brandId`
 //   GET /projects/:id/metrics/brands/:brandId
 //
-// Each takes `from` and `to`, two inclusive UTC days. Public and read-only.
+// Each takes `from` and `to`, two inclusive days, and `tz`, the time zone they
+// and the days of the body are in: UTC when left out. Public and read-only.
 // A body is kept in memory for five minutes; cache.ts bounds how many.
 
 import { MetricsQuerySchema, SourcesQuerySchema } from '@tracker/core';
@@ -28,6 +29,7 @@ import {
 import { perception } from '../metrics/perception.ts';
 import { pipeline, visibility, volatility } from '../metrics/queries.ts';
 import { sources } from '../metrics/sources.ts';
+import { createZoneResolver } from '../zones.ts';
 import { createBoundedCache } from './cache.ts';
 import { storableDays } from './days.ts';
 
@@ -44,10 +46,11 @@ export const METRICS_CACHE_SECONDS = 300;
 
 /**
  * How many responses are kept in memory. A body can be hundreds of kilobytes
- * and the service has 512 MiB. The dashboard sends no dates, so it needs one
- * entry per route, and two more per brand once it shows the brand pages.
+ * and the service has 512 MiB. Without a date range the dashboard needs one
+ * entry per route and per time zone of its readers, and two more per brand
+ * page.
  */
-export const METRICS_CACHE_ENTRIES = 50;
+export const METRICS_CACHE_ENTRIES = 100;
 
 /** The routes that take a project and a date range and nothing else. */
 const METRICS = {
@@ -73,6 +76,18 @@ export function metricsRoutes(
     maxEntries: METRICS_CACHE_ENTRIES,
     ttlMs: cacheSeconds * 1000,
   });
+  const zoneFor = createZoneResolver(db);
+
+  /** The query with `tz` as PostgreSQL names the zone, always set. */
+  async function inZone<T extends { tz?: string | undefined }>(
+    query: T,
+  ): Promise<T & { tz: string }> {
+    return { ...query, tz: await zoneFor(query.tz) };
+  }
+
+  /** The part of a cache key that the date range and its zone make. */
+  const rangeKey = (query: { from?: string; to?: string; tz: string }) =>
+    `${query.from ?? ''}|${query.to ?? ''}|${query.tz}`;
 
   /**
    * Serves `key` from memory while it is fresh. Otherwise checks that the
@@ -112,16 +127,20 @@ export function metricsRoutes(
   for (const [name, compute] of Object.entries(METRICS)) {
     app.get(`/projects/:id/metrics/${name}`, async (request, reply) => {
       const { id } = validate(ParamsSchema, request.params, 'project id');
-      const query = validate(RangeSchema, request.query, 'query string');
-      const key = `${name}|${id}|${query.from ?? ''}|${query.to ?? ''}`;
+      const query = await inZone(
+        validate(RangeSchema, request.query, 'query string'),
+      );
+      const key = `${name}|${id}|${rangeKey(query)}`;
       return cached(reply, key, id, () => compute(db, id, query));
     });
   }
 
   app.get('/projects/:id/metrics/sources', async (request, reply) => {
     const { id } = validate(ParamsSchema, request.params, 'project id');
-    const query = validate(SourcesRangeSchema, request.query, 'query string');
-    const key = `sources|${id}|${query.from ?? ''}|${query.to ?? ''}|${query.brandId ?? ''}`;
+    const query = await inZone(
+      validate(SourcesRangeSchema, request.query, 'query string'),
+    );
+    const key = `sources|${id}|${rangeKey(query)}|${query.brandId ?? ''}`;
     return cached(
       reply,
       key,
@@ -137,8 +156,10 @@ export function metricsRoutes(
       request.params,
       'project id or brand id',
     );
-    const query = validate(RangeSchema, request.query, 'query string');
-    const key = `brand|${id}|${brandId}|${query.from ?? ''}|${query.to ?? ''}`;
+    const query = await inZone(
+      validate(RangeSchema, request.query, 'query string'),
+    );
+    const key = `brand|${id}|${brandId}|${rangeKey(query)}`;
     return cached(
       reply,
       key,

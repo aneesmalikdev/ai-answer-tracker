@@ -1,8 +1,8 @@
 import type { CallAttempt } from '@tracker/core';
 import { Badge } from '@/components/badge';
 import { Fact } from '@/components/stat-tile';
-import { clock, outcomeLabel, type FactView } from '@/lib/answers';
-import { NONE, seconds } from '@/lib/format';
+import { outcomeLabel, type FactView } from '@/lib/answers';
+import { NONE, seconds, timeWithSeconds } from '@/lib/format';
 
 /** The facts of a call as a grid of small tiles. */
 export function CallFacts({ facts }: { facts: FactView[] }) {
@@ -25,8 +25,14 @@ export function CallFacts({ facts }: { facts: FactView[] }) {
   );
 }
 
-/** Every try at calling the engine, in order. */
-export function TriesTable({ attempts }: { attempts: CallAttempt[] }) {
+/** Every try at calling the engine, in order, started in the reader's `zone`. */
+export function TriesTable({
+  attempts,
+  zone,
+}: {
+  attempts: CallAttempt[];
+  zone: string;
+}) {
   return (
     <div className="tw">
       <table className="t" style={{ maxWidth: 720 }}>
@@ -61,7 +67,9 @@ export function TriesTable({ attempts }: { attempts: CallAttempt[] }) {
                   <span className="n">not recorded</span>
                 ) : null}
               </td>
-              <td className="mono">{clock(attempt.startedAt)}</td>
+              <td className="mono">
+                {timeWithSeconds(attempt.startedAt, zone)}
+              </td>
               <td className={attempt.latencyMs === null ? 'nd' : undefined}>
                 {attempt.latencyMs === null ? (
                   <>

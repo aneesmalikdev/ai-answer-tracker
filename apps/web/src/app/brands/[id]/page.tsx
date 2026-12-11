@@ -26,6 +26,7 @@ import {
 import { count } from '@/lib/format';
 import { fullDay } from '@/lib/overview';
 import { toId, toRange } from '@/lib/params';
+import { readZone } from '@/lib/zone-server';
 import { today } from '@/lib/range';
 
 interface Props {
@@ -49,6 +50,7 @@ export default async function BrandPage({ params, searchParams }: Props) {
   const range = toRange(await searchParams);
 
   const project = await getProject();
+  const zone = await readZone();
   const [detail, brandList, perception, sources, promptList] =
     await Promise.all([
       getBrandDetail(project.id, brandId, range),
@@ -79,7 +81,7 @@ export default async function BrandPage({ params, searchParams }: Props) {
     withQuery('/responses', { ...range, brandId, engineId });
 
   return (
-    <PageShell range={detail.range} computedAt={detail.generatedAt}>
+    <PageShell range={detail.range} computedAt={detail.generatedAt} zone={zone}>
       <PageTitle
         title={brand.name}
         crumb={
@@ -95,6 +97,7 @@ export default async function BrandPage({ params, searchParams }: Props) {
         rank={detail.rank}
         trackedSince={listed?.createdAt}
         promotion={listed?.promotion ?? null}
+        zone={zone}
       />
 
       <Section
@@ -131,7 +134,7 @@ export default async function BrandPage({ params, searchParams }: Props) {
           byDay={detail.byDay}
           engines={detail.engines}
           full={fullDay(prompts, detail.engines.length)}
-          today={today()}
+          today={today(zone)}
           dayHref={(day) => withQuery('/responses', { from: day, to: day })}
           answersHref={(day, engineId) =>
             withQuery('/responses', { brandId, engineId, from: day, to: day })

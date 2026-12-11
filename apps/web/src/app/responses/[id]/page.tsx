@@ -17,6 +17,7 @@ import { analysisLine, callFacts, markFirst } from '@/lib/answers';
 import { NONE, count, dateTime, plural } from '@/lib/format';
 import { highlight } from '@/lib/highlight';
 import { toId, toRange } from '@/lib/params';
+import { readZone } from '@/lib/zone-server';
 
 type Props = {
   params: Promise<{ id: string }>;
@@ -35,7 +36,11 @@ export default async function ResponsePage({ params, searchParams }: Props) {
   if (id === undefined) notFound();
   // This page shows one call whatever the date range; its links keep the range.
   const range = toRange(await searchParams);
-  const [answer, project] = await Promise.all([getResponse(id), getProject()]);
+  const [answer, project, zone] = await Promise.all([
+    getResponse(id),
+    getProject(),
+    readZone(),
+  ]);
   if (!answer) notFound();
   const brands = new Map(
     (await getBrands(project.id)).items.map((brand) => [brand.id, brand]),
@@ -46,7 +51,7 @@ export default async function ResponsePage({ params, searchParams }: Props) {
   const chars = count(text?.length ?? 0);
   const parsed = parseStatus === 'parsed';
   const own = citations.filter((citation) => citation.brandId !== null).length;
-  const read = analysisLine(analysis);
+  const read = analysisLine(analysis, zone);
   // What to say where the parser's results would be, while there are none.
   const unparsed =
     parseStatus === 'failed'
@@ -86,7 +91,7 @@ export default async function ResponsePage({ params, searchParams }: Props) {
           label={answer.engine.label}
           model={answer.engine.model}
         />
-        <span>{dateTime(answer.slot)}</span>
+        <span>{dateTime(answer.slot, zone)}</span>
         <StatusBadge status={status} />
         <Link href={withQuery(`/prompts/${answer.prompt.id}`, range)}>
           All runs of this prompt
@@ -224,10 +229,10 @@ export default async function ResponsePage({ params, searchParams }: Props) {
       ) : null}
 
       <Section title="The call">
-        <CallFacts facts={callFacts(answer)} />
+        <CallFacts facts={callFacts(answer, zone)} />
         <Subheading>Tries</Subheading>
         {answer.callAttempts.length > 0 ? (
-          <TriesTable attempts={answer.callAttempts} />
+          <TriesTable attempts={answer.callAttempts} zone={zone} />
         ) : (
           <p className="cap" style={{ margin: 0 }}>
             {NONE} No try has been recorded for this call.

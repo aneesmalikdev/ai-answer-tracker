@@ -183,7 +183,7 @@ describe('the rows of the grid', () => {
   ];
 
   it('groups the calls by run and sample, and the runs by day', () => {
-    const days = gridDays(items);
+    const days = gridDays(items, 'UTC');
     expect(days.map((d) => d.day)).toEqual(['2026-12-10', '2026-12-09']);
     expect(days[0]?.runs.map((r) => r.key)).toEqual(['3|1', '2|1', '2|2']);
     expect(days[0]?.runs[0]?.cells.openai?.id).toBe(8);
@@ -191,8 +191,20 @@ describe('the rows of the grid', () => {
     expect(days[0]?.runs[0]?.cells.anthropic).toBeUndefined();
   });
 
+  it("counts the days in the reader's zone", () => {
+    // In Dubai the 18:00 UTC run is at 22:00, and 00:00 UTC is 04:00 on the
+    // same day; in Los Angeles every run moves to the day before.
+    expect(gridDays(items, 'Asia/Dubai').map((d) => d.day)).toEqual([
+      '2026-12-10',
+      '2026-12-09',
+    ]);
+    expect(gridDays(items, 'America/Los_Angeles').map((d) => d.day)).toEqual([
+      '2026-12-09',
+    ]);
+  });
+
   it('puts the newest run first whatever order the calls come in', () => {
-    const days = gridDays([...items].reverse());
+    const days = gridDays([...items].reverse(), 'UTC');
     expect(days[0]?.runs[0]?.slot).toBe('2026-12-10T06:00:00.000Z');
     expect(days.at(-1)?.day).toBe('2026-12-09');
   });

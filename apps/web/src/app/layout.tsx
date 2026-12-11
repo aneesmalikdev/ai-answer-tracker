@@ -3,8 +3,10 @@ import { IBM_Plex_Mono, IBM_Plex_Sans } from 'next/font/google';
 import { cookies } from 'next/headers';
 import type { ReactNode } from 'react';
 import { SiteHeader } from '@/components/site-header';
+import { ZoneSync } from '@/components/zone-sync';
 import { SITE_NAME } from '@/lib/site';
 import { THEME_COOKIE, toTheme } from '@/lib/theme';
+import { ZONE_COOKIE, toZone } from '@/lib/zone';
 import './globals.css';
 import './design.css';
 
@@ -41,7 +43,9 @@ export default async function RootLayout({
 }) {
   // The theme the reader chose with the switch in the header. Without the
   // cookie there is no attribute, and design.css follows the system setting.
-  const theme = toTheme((await cookies()).get(THEME_COOKIE)?.value);
+  const cookieStore = await cookies();
+  const theme = toTheme(cookieStore.get(THEME_COOKIE)?.value);
+  const zone = toZone(cookieStore.get(ZONE_COOKIE)?.value);
   return (
     <html
       lang="en"
@@ -55,6 +59,7 @@ export default async function RootLayout({
         </a>
         <SiteHeader />
         {children}
+        <ZoneSync zone={zone} />
       </body>
     </html>
   );

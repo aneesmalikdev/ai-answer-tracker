@@ -18,6 +18,7 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../app.ts';
 import {
+  DAY_ONE,
   DAY_TWO,
   seedMetricsFixture,
   type Fixture,
@@ -86,6 +87,32 @@ describe('the metrics routes', () => {
     expect(brand.byDay.map((d) => d.day)).toEqual([DAY_TWO]);
     expect(SourcesResponseSchema.parse(sources.json()).answers).toBe(3);
     expect(sources.headers['cache-control']).toBe('public, max-age=0');
+  });
+
+  it('counts the days in the time zone of the query string', async () => {
+    // The runs are at 06:00 UTC, which is 22:00 the evening before in Los
+    // Angeles. A zone's older name gives the same days as its current one.
+    const days = async (tz: string) =>
+      BrandDetailResponseSchema.parse(
+        (
+          await get(
+            `${base}/brands/${f.brand.alpha}?tz=${encodeURIComponent(tz)}`,
+          )
+        ).json(),
+      ).byDay.map((d) => d.day);
+
+    expect(await days('America/Los_Angeles')).toEqual(['2026-12-07', DAY_ONE]);
+    expect(await days('Asia/Calcutta')).toEqual([DAY_ONE, DAY_TWO]);
+    expect(await days('Asia/Kolkata')).toEqual([DAY_ONE, DAY_TWO]);
+  });
+
+  it('answers 400 for a time zone it does not know', async () => {
+    for (const tz of ['+04:00', 'Mars/Olympus_Mons']) {
+      const response = await get(
+        `${base}/visibility?tz=${encodeURIComponent(tz)}`,
+      );
+      expect(response.statusCode).toBe(400);
+    }
   });
 
   it('narrows the sources to one brand', async () => {

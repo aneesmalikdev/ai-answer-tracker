@@ -1,7 +1,7 @@
 // The date range in the header: three links that write `from` and `to` into
 // the address of the page the reader is on.
 
-import { count, day, dayShort } from './format.ts';
+import { count, day, dayShort, localDay } from './format.ts';
 import { toDay, type DateRange } from './params.ts';
 
 export const RANGE_PRESETS = [
@@ -10,9 +10,9 @@ export const RANGE_PRESETS = [
   { label: 'Last 30 days', days: 30 },
 ] as const;
 
-/** Today's UTC calendar date, `YYYY-MM-DD`. */
-export function today(now: Date = new Date()): string {
-  return now.toISOString().slice(0, 10);
+/** Today's date in the reader's `zone`, `YYYY-MM-DD`. */
+export function today(zone: string, now: Date = new Date()): string {
+  return localDay(now.toISOString(), zone);
 }
 
 /** The day `n` days after `day`; before it when `n` is negative. */
@@ -53,11 +53,14 @@ export interface RangeLink {
   on: boolean;
 }
 
-/** The three links of the control, for the page at `pathname` + `search`. */
+/**
+ * The three links of the control, for the page at `pathname` + `search`.
+ * `end` is today in the reader's zone: the last day of the presets.
+ */
 export function rangeLinks(
   pathname: string,
   search: string,
-  end: string = today(),
+  end: string,
 ): RangeLink[] {
   const params = new URLSearchParams(search);
   const from = toDay(params.get('from') ?? undefined);

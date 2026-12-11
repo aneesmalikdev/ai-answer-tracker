@@ -33,12 +33,15 @@ function Thin({ children }: { children: ReactNode }) {
 export function Hero({
   projectName,
   computedAt,
+  zone,
   volatility,
   prompts,
   range,
 }: {
   projectName: string;
   computedAt: string;
+  /** The reader's time zone. */
+  zone: string;
   volatility: VolatilityResponse;
   /** The prompts asked in each run. */
   prompts: number;
@@ -57,7 +60,7 @@ export function Hero({
       <div>
         <p className="kick">
           <i />
-          Updated {dateTime(computedAt)} · {projectName}
+          Updated {dateTime(computedAt, zone)} · {projectName}
         </p>
         {measured ? (
           <h1 className="h1">

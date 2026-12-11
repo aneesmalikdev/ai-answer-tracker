@@ -27,7 +27,7 @@ import { asc, eq, sql } from 'drizzle-orm';
 import { visibility } from './queries.ts';
 import {
   common,
-  DAY,
+  dayOf,
   jaccard,
   loadAnswers,
   mean,
@@ -411,7 +411,7 @@ export async function brandDetail(
     loadAnswers(db, projectId, query),
     db.execute<ExampleRow>(sql`
       select a.id::int as response_id, a.engine_id,
-        a.prompt_id::int as prompt_id, ${DAY} as day,
+        a.prompt_id::int as prompt_id, ${dayOf(query)} as day,
         m.position::int as position, m.snippet
       from mentions m
         join responses a on a.id = m.response_id

@@ -23,6 +23,7 @@ import {
 import { ENGINES } from '@/lib/engines';
 import { mostCitations, thinEnginesNotice } from '@/lib/engines-page';
 import { toRange } from '@/lib/params';
+import { readZone } from '@/lib/zone-server';
 
 export const metadata: Metadata = { title: 'Engines' };
 
@@ -36,6 +37,7 @@ export default async function EnginesPage({
 }) {
   const range = toRange(await searchParams);
   const project = await getProject();
+  const zone = await readZone();
   const [profile, volatility, visibility, perception, brandList] =
     await Promise.all([
       getEngines(project.id, range),
@@ -53,7 +55,11 @@ export default async function EnginesPage({
   const engineCount = profile.engines.length;
 
   return (
-    <PageShell range={profile.range} computedAt={profile.generatedAt}>
+    <PageShell
+      range={profile.range}
+      computedAt={profile.generatedAt}
+      zone={zone}
+    >
       <PageTitle title="Engines">
         How do the {NUMBER_WORDS[engineCount] ?? engineCount} engines differ?
         Each is called through its provider&rsquo;s API with web search on.

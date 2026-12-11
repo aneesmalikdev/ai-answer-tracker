@@ -33,23 +33,27 @@ describe('autoAdded', () => {
   });
 
   it('separates the brands the rule added from those a person added', () => {
-    const result = autoAdded([
+    const brands = [
       { name: 'Hand', promotion: null },
       { name: 'Later', promotion: promotion('2026-12-12T03:00:00.000Z') },
       { name: 'First', promotion: promotion('2026-12-11T03:00:00.000Z') },
       { name: 'Also first', promotion: promotion('2026-12-11T03:00:01.000Z') },
-    ]);
+    ];
 
-    expect(result).toEqual({
+    expect(autoAdded(brands, 'UTC')).toEqual({
       total: 3,
       manual: 1,
       firstDay: '2026-12-11',
       firstNames: ['First', 'Also first'],
     });
+    // 03:00 UTC is still the evening before in Los Angeles.
+    expect(autoAdded(brands, 'America/Los_Angeles').firstDay).toBe(
+      '2026-12-10',
+    );
   });
 
   it('has no first day when the rule has added nothing', () => {
-    expect(autoAdded([{ name: 'Hand', promotion: null }])).toEqual({
+    expect(autoAdded([{ name: 'Hand', promotion: null }], 'UTC')).toEqual({
       total: 0,
       manual: 1,
       firstDay: null,

@@ -22,6 +22,8 @@ import {
 import { connection } from 'next/server';
 import type * as z from 'zod';
 import type { DateRange } from './params.ts';
+import { DEFAULT_ZONE } from './zone.ts';
+import { readZone } from './zone-server.ts';
 
 /** How long Next.js serves a fetched API response again, in seconds. */
 const REVALIDATE_SECONDS = 300;
@@ -89,52 +91,67 @@ export async function getProject(): Promise<Project> {
 }
 
 /**
+ * `path` with the query and the reader's time zone, which the API counts the
+ * days in. UTC is the API's own default, so it is left out.
+ */
+async function inZone(path: string, query: Query): Promise<string> {
+  const zone = await readZone();
+  return withQuery(path, {
+    ...query,
+    tz: zone === DEFAULT_ZONE ? undefined : zone,
+  });
+}
+
+/**
  * The metrics below take the date range of the page: `toRange()` in
  * lib/params reads it from the address. Without one they cover every day.
  */
-export const getVisibility = (projectId: number, range: DateRange = {}) =>
+export const getVisibility = async (projectId: number, range: DateRange = {}) =>
   mustGet(
-    withQuery(`/projects/${projectId}/metrics/visibility`, range),
+    await inZone(`/projects/${projectId}/metrics/visibility`, range),
     VisibilityResponseSchema,
   );
 
-export const getVolatility = (projectId: number, range: DateRange = {}) =>
+export const getVolatility = async (projectId: number, range: DateRange = {}) =>
   mustGet(
-    withQuery(`/projects/${projectId}/metrics/volatility`, range),
+    await inZone(`/projects/${projectId}/metrics/volatility`, range),
     VolatilityResponseSchema,
   );
 
-export const getPipeline = (projectId: number, range: DateRange = {}) =>
+export const getPipeline = async (projectId: number, range: DateRange = {}) =>
   mustGet(
-    withQuery(`/projects/${projectId}/metrics/pipeline`, range),
+    await inZone(`/projects/${projectId}/metrics/pipeline`, range),
     PipelineResponseSchema,
   );
 
 /** Prompts by brands: the mention rate of every pair. */
-export const getPromptMatrix = (projectId: number, range: DateRange = {}) =>
+export const getPromptMatrix = async (
+  projectId: number,
+  range: DateRange = {},
+) =>
   mustGet(
-    withQuery(`/projects/${projectId}/metrics/prompts`, range),
+    await inZone(`/projects/${projectId}/metrics/prompts`, range),
     PromptsResponseSchema,
   );
 
 /** The profile of each engine and the agreement of each pair. */
-export const getEngines = (projectId: number, range: DateRange = {}) =>
+export const getEngines = async (projectId: number, range: DateRange = {}) =>
   mustGet(
-    withQuery(`/projects/${projectId}/metrics/engines`, range),
+    await inZone(`/projects/${projectId}/metrics/engines`, range),
     EnginesResponseSchema,
   );
 
 /** The brand pairs that answers name together. */
-export const getCoMentions = (projectId: number, range: DateRange = {}) =>
+export const getCoMentions = async (projectId: number, range: DateRange = {}) =>
   mustGet(
-    withQuery(`/projects/${projectId}/metrics/comentions`, range),
+    await inZone(`/projects/${projectId}/metrics/comentions`, range),
     CoMentionsResponseSchema,
   );
 
 /** The model stage's readings, and the products that are not tracked. */
-export const getPerception = (projectId: number, range: DateRange = {}) =>
+export const getPerception = async (projectId: number, range: DateRange = {}) =>
   mustGet(
-    withQuery(`/projects/${projectId}/metrics/perception`, range),
+    await inZone(`/projects/${projectId}/metrics/perception`, range),
     PerceptionResponseSchema,
   );
 
@@ -142,24 +159,27 @@ export const getPerception = (projectId: number, range: DateRange = {}) =>
  * The cited sources; with `brandId`, only in the answers that name that
  * brand. Null when the project has no such brand.
  */
-export const getSources = (
+export const getSources = async (
   projectId: number,
   range: DateRange = {},
   brandId?: number,
 ) =>
   get(
-    withQuery(`/projects/${projectId}/metrics/sources`, { ...range, brandId }),
+    await inZone(`/projects/${projectId}/metrics/sources`, {
+      ...range,
+      brandId,
+    }),
     SourcesResponseSchema,
   );
 
 /** Everything for one brand's page, or null when no brand has that id. */
-export const getBrandDetail = (
+export const getBrandDetail = async (
   projectId: number,
   brandId: number,
   range: DateRange = {},
 ) =>
   get(
-    withQuery(`/projects/${projectId}/metrics/brands/${brandId}`, range),
+    await inZone(`/projects/${projectId}/metrics/brands/${brandId}`, range),
     BrandDetailResponseSchema,
   );
 
@@ -170,8 +190,9 @@ export const getBrands = (projectId: number) =>
 export const getPrompts = (projectId: number) =>
   mustGet(`/projects/${projectId}/prompts`, PromptListSchema);
 
-export const getResponses = (query: Query) =>
-  mustGet(withQuery('/responses', query), ResponseListSchema);
+/** A page of answers. Its `from` and `to` are days in the reader's zone. */
+export const getResponses = async (query: Query) =>
+  mustGet(await inZone('/responses', query), ResponseListSchema);
 
 /** One answer, or null when no answer has that id. */
 export const getResponse = (id: number) =>

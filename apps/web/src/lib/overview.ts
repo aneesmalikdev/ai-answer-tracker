@@ -310,9 +310,9 @@ export function fullDay(prompts: number, engines: number): number {
 }
 
 /**
- * Whether the newest day is still being collected: it is today's date in UTC
- * and has fewer answers than a full day. An older day with few answers is a
- * short day, not one in progress.
+ * Whether the newest day is still being collected: it is today's date in the
+ * reader's zone and has fewer answers than a full day. An older day with few
+ * answers is a short day, not one in progress.
  */
 export function inProgress(
   days: { day: string; answers: number }[],

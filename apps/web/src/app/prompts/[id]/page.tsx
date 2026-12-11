@@ -25,6 +25,7 @@ import {
 } from '@/lib/api';
 import { THIN, count, day, mean, plural, rate } from '@/lib/format';
 import { toDay, toId, toRange } from '@/lib/params';
+import { readZone } from '@/lib/zone-server';
 import {
   TINTS,
   firstBrands,
@@ -55,6 +56,7 @@ export default async function PromptPage({
   const before = toDay(query.before);
 
   const project = await getProject();
+  const zone = await readZone();
   const prompts = await getPrompts(project.id);
   const prompt = prompts.items.find((item) => item.id === promptId);
   if (!prompt) notFound();
@@ -84,7 +86,7 @@ export default async function PromptPage({
 
   const order = firstBrands(row?.cells ?? []);
   const namedFirst = order.reduce((sum, item) => sum + item.times, 0);
-  const grid = gridPage(gridDays(list.items), list.nextCursor !== null);
+  const grid = gridPage(gridDays(list.items, zone), list.nextCursor !== null);
   const showSample = list.items.some((item) => item.sampleNo > 1);
 
   const withGroups = <T extends { sample: string; className: string }>(
@@ -99,7 +101,7 @@ export default async function PromptPage({
   );
 
   return (
-    <PageShell range={matrix.range} computedAt={matrix.generatedAt}>
+    <PageShell range={matrix.range} computedAt={matrix.generatedAt} zone={zone}>
       <PageTitle
         crumb={
           <>
@@ -218,6 +220,7 @@ export default async function PromptPage({
               order={order}
               brands={brands}
               showSample={showSample}
+              zone={zone}
             />
             <p className="cap" style={{ margin: '12px 0 0' }}>
               The tint and the small mark before a name identify a brand inside

@@ -25,6 +25,7 @@ import { ENGINE_NAMES } from '@/lib/engines';
 import { count, dayRange } from '@/lib/format';
 import { toId, toRange } from '@/lib/params';
 import { failedCalls } from '@/lib/pipeline';
+import { readZone } from '@/lib/zone-server';
 
 export const metadata: Metadata = { title: 'Answers' };
 
@@ -45,24 +46,27 @@ export default async function ResponsesPage({
   const filtered = Object.values(filters).some((value) => value !== undefined);
 
   const project = await getProject();
-  const [list, unfiltered, pipeline, prompts, brands] = await Promise.all([
-    getResponses({
-      projectId: project.id,
-      ...filters,
-      // The API takes a day as `from` and `to`.
-      day: undefined,
-      ...narrowToDay(range, oneDay),
-      cursor,
-      limit: PAGE_SIZE,
-    }),
-    // Every call of the range, for the count in the first line.
-    filtered
-      ? getResponses({ projectId: project.id, ...range, limit: 1 })
-      : null,
-    getPipeline(project.id, range),
-    getPrompts(project.id),
-    getBrands(project.id),
-  ]);
+  const [list, unfiltered, pipeline, prompts, brands, zone] = await Promise.all(
+    [
+      getResponses({
+        projectId: project.id,
+        ...filters,
+        // The API takes a day as `from` and `to`.
+        day: undefined,
+        ...narrowToDay(range, oneDay),
+        cursor,
+        limit: PAGE_SIZE,
+      }),
+      // Every call of the range, for the count in the first line.
+      filtered
+        ? getResponses({ projectId: project.id, ...range, limit: 1 })
+        : null,
+      getPipeline(project.id, range),
+      getPrompts(project.id),
+      getBrands(project.id),
+      readZone(),
+    ],
+  );
 
   const total = unfiltered ? unfiltered.total : list.total;
   // An answer is a call that succeeded and that the parser has read.
@@ -79,7 +83,11 @@ export default async function ResponsesPage({
   const ranged = range.from !== undefined || range.to !== undefined;
 
   return (
-    <PageShell range={pipeline.range} computedAt={pipeline.generatedAt}>
+    <PageShell
+      range={pipeline.range}
+      computedAt={pipeline.generatedAt}
+      zone={zone}
+    >
       <PageTitle title="Answers">
         The raw material. {count(total)} {total === 1 ? 'call' : 'calls'} to the
         engines, of which {count(answers)}{' '}
@@ -118,6 +126,7 @@ export default async function ResponsesPage({
               new Map(brands.items.map((brand) => [brand.id, brand.domain]))
             }
             range={range}
+            zone={zone}
           />
           <p style={{ margin: '16px 0 0' }}>
             {list.nextCursor ? (

@@ -1,9 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   activeFilters,
-  analysisLine,
-  callFacts,
-  clock,
+  analysisLine as analysisLineIn,
+  callFacts as callFactsIn,
   dayOfRange,
   daysBetween,
   markFirst,
@@ -16,6 +15,13 @@ import {
   toFilters,
   words,
 } from './answers.ts';
+
+// The times below are written for a reader in Dubai, four hours ahead of UTC.
+const DUBAI = 'Asia/Dubai';
+const callFacts = (call: Parameters<typeof callFactsIn>[0]) =>
+  callFactsIn(call, DUBAI);
+const analysisLine = (analysis: Parameters<typeof analysisLineIn>[0]) =>
+  analysisLineIn(analysis, DUBAI);
 
 describe('toFilters', () => {
   it('reads the five filters of the list', () => {
@@ -221,10 +227,6 @@ describe('small labels', () => {
     expect(outcomeLabel('retryable_error')).toBe('retryable error');
   });
 
-  it('writes the time of a try with its seconds', () => {
-    expect(clock('2026-12-10T06:00:12.345Z')).toBe('06:00:12 UTC');
-  });
-
   it('makes a link only of an http or https address', () => {
     expect(safeUrl('https://example.com/a')).toBe('https://example.com/a');
     expect(safeUrl('http://example.com')).toBe('http://example.com');
@@ -308,7 +310,7 @@ describe('callFacts', () => {
       value: 'm-1-2026',
       why: 'reported by the provider',
     });
-    expect(fact['Scheduled run']?.value).toBe('10 Dec 2026, 06:00 UTC');
+    expect(fact['Scheduled run']?.value).toBe('10 Dec 2026, 10:00');
     expect(fact['Latency']?.value).toBe('4.1 s');
     expect(fact['Input tokens']?.value).toBe('1,200');
     // A real zero stays a zero.
@@ -324,7 +326,7 @@ describe('callFacts', () => {
     expect(fact['Parser']).toEqual({
       label: 'Parser',
       value: 'version 2',
-      why: 'read 11 Dec 2026, 03:10 UTC',
+      why: 'read 11 Dec 2026, 07:10',
     });
   });
 
@@ -407,13 +409,13 @@ describe('analysisLine', () => {
 
   it('says which model read the answer and when', () => {
     expect(analysisLine(done)).toBe(
-      'Read by reader-1 on 11 Dec 2026, 03:12 UTC (reading version 2).',
+      'Read by reader-1 on 11 Dec 2026, 07:12 (reading version 2).',
     );
   });
 
   it('says so when the stage failed or has not read the answer', () => {
     expect(analysisLine({ ...done, status: 'failed', model: null })).toBe(
-      'The model stage tried to read this answer on 11 Dec 2026, 03:12 UTC (reading version 2) and failed.',
+      'The model stage tried to read this answer on 11 Dec 2026, 07:12 (reading version 2) and failed.',
     );
     expect(analysisLine(null)).toBeNull();
   });

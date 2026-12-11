@@ -6,6 +6,7 @@ import {
   dayRange,
   dayShort,
   decimal,
+  localDay,
   mean,
   percent,
   plural,
@@ -13,6 +14,7 @@ import {
   rateWithSample,
   seconds,
   time,
+  timeWithSeconds,
   usd,
 } from './format.ts';
 
@@ -59,14 +61,26 @@ describe('formatting', () => {
     expect(usd(null)).toBe('–');
   });
 
-  it('writes days and times in UTC', () => {
+  it('writes days', () => {
     expect(day('2026-12-09')).toBe('9 Dec 2026');
-    expect(day('2026-12-09T18:00:00.000Z')).toBe('9 Dec 2026');
     expect(dayShort('2026-12-09')).toBe('9 Dec');
-    expect(dayShort('2026-01-31T00:05:00.000Z')).toBe('31 Jan');
-    expect(time('2026-12-09T18:00:00.000Z')).toBe('18:00 UTC');
-    expect(dateTime('2026-12-09T18:00:00.000Z')).toBe('9 Dec 2026, 18:00 UTC');
-    expect(dateTime(null)).toBe('–');
+    expect(dayShort('2026-01-31')).toBe('31 Jan');
+  });
+
+  it("writes times in the reader's zone, with the day they fall on there", () => {
+    const evening = '2026-12-09T22:30:12.345Z';
+    expect(time(evening, 'UTC')).toBe('22:30');
+    expect(dateTime(evening, 'UTC')).toBe('9 Dec 2026, 22:30');
+    // Four hours ahead in Dubai: the next day.
+    expect(localDay(evening, 'Asia/Dubai')).toBe('2026-12-10');
+    expect(dateTime(evening, 'Asia/Dubai')).toBe('10 Dec 2026, 02:30');
+    expect(timeWithSeconds(evening, 'Asia/Dubai')).toBe('02:30:12');
+    // Half an hour off the hour in India, under either of its names.
+    expect(time(evening, 'Asia/Kolkata')).toBe('04:00');
+    expect(time(evening, 'Asia/Calcutta')).toBe('04:00');
+    // Midnight is 00:00, not 24:00.
+    expect(time('2026-12-09T20:00:00.000Z', 'Asia/Dubai')).toBe('00:00');
+    expect(dateTime(null, 'UTC')).toBe('–');
   });
 
   it('writes the range of days the data covers', () => {

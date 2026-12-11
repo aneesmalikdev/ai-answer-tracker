@@ -78,6 +78,18 @@ describe('metrics query', () => {
       MetricsQuerySchema.safeParse({ from: '2026-12-04T00:00:00Z' }).success,
     ).toBe(false);
   });
+
+  it('takes a time zone by its name', () => {
+    for (const tz of ['Asia/Dubai', 'UTC', 'America/Argentina/Buenos_Aires']) {
+      expect(MetricsQuerySchema.parse({ tz })).toEqual({ tz });
+    }
+  });
+
+  it('refuses an offset, an unknown zone, and an empty one', () => {
+    for (const tz of ['+04:00', '-0500', 'Mars/Olympus_Mons', '', 'Asia/']) {
+      expect(MetricsQuerySchema.safeParse({ tz }).success).toBe(false);
+    }
+  });
 });
 
 describe('visibility response', () => {

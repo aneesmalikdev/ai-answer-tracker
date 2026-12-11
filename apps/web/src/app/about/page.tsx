@@ -1,6 +1,7 @@
 import { MAX_STRENGTHS } from '@tracker/core';
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { AuthorProfiles } from '@/components/author-links';
 import { AutoAddedBadge } from '@/components/badge';
 import { EngineName } from '@/components/engine-name';
 import { PageShell } from '@/components/page-shell';
@@ -18,7 +19,8 @@ import {
 import { NONE, THIN, count, day, mean, usd } from '@/lib/format';
 import { toRange } from '@/lib/params';
 import { autoAdded, inWords, nameList, shareText } from '@/lib/method';
-import { REPOSITORY_URL } from '@/lib/site';
+import { AUTHOR_EMAIL, AUTHOR_NAME, REPOSITORY_URL } from '@/lib/site';
+import { readZone } from '@/lib/zone-server';
 
 export const metadata: Metadata = { title: 'Method' };
 
@@ -38,6 +40,7 @@ export default async function AboutPage({
   // carried along by its link.
   const linkRange = toRange(await searchParams);
   const project = await getProject();
+  const zone = await readZone();
   const [visibility, prompts, brands, pipeline, perception] = await Promise.all(
     [
       getVisibility(project.id),
@@ -51,13 +54,13 @@ export default async function AboutPage({
   const asked = prompts.items.filter((prompt) => prompt.active).length;
   const days = visibility.days.length;
   const { promotion, stage } = perception;
-  const added = autoAdded(brands.items);
+  const added = autoAdded(brands.items, zone);
   const models = stage.models.join(', ') || 'a language model';
   const callCost = mean(pipeline.overall.costPer1000CallsUsd, { format: usd });
   const stageCost = mean(stage.costPer1000Usd, { format: usd });
 
   return (
-    <PageShell range={range} computedAt={visibility.generatedAt}>
+    <PageShell range={range} computedAt={visibility.generatedAt} zone={zone}>
       <div className="prose" style={{ padding: '44px 0 0' }}>
         <h1
           style={{
@@ -327,6 +330,14 @@ export default async function AboutPage({
             '; it is not published yet'
           )}
           .
+        </p>
+
+        <h2>Who built it</h2>
+        <p>
+          {AUTHOR_NAME} built the tracker and this site. Questions, corrections,
+          and ideas are welcome at{' '}
+          <a href={`mailto:${AUTHOR_EMAIL}`}>{AUTHOR_EMAIL}</a>. Also on{' '}
+          <AuthorProfiles />.
         </p>
       </div>
     </PageShell>

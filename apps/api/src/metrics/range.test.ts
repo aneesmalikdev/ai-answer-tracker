@@ -77,6 +77,34 @@ describe('the range of a metrics response', () => {
     expect(result.days).toEqual([]);
   });
 
+  it('counts the days in the time zone of the query', async () => {
+    // The runs are at 06:00 UTC: 22:00 the evening before in Los Angeles.
+    const zone = 'America/Los_Angeles';
+    const result = await visibility(t.db, f.projectId, { tz: zone });
+    expect(result.range).toEqual({ firstDay: '2026-12-07', lastDay: DAY_ONE });
+    expect(result.days.map((entry) => entry.day)).toEqual([
+      '2026-12-07',
+      DAY_ONE,
+    ]);
+
+    // There, 8 December holds the run of 9 December, UTC.
+    const one = await visibility(t.db, f.projectId, {
+      from: DAY_ONE,
+      to: DAY_ONE,
+      tz: zone,
+    });
+    const utc = await visibility(t.db, f.projectId, {
+      from: DAY_TWO,
+      to: DAY_TWO,
+    });
+    const numbers = (response: typeof one) => ({
+      answers: response.days.map((entry) => entry.answers),
+      brands: response.brands.map((brand) => brand.overall),
+    });
+    expect(one.days.map((entry) => entry.day)).toEqual([DAY_ONE]);
+    expect(numbers(one)).toEqual(numbers(utc));
+  });
+
   it('covers every day with a finished call on the pipeline route', async () => {
     const result = await pipeline(t.db, f.projectId, {});
 

@@ -2,6 +2,7 @@
 // of names, and which brands the daily rule added.
 
 import type { BrandListItem } from '@tracker/core';
+import { localDay } from './format.ts';
 
 const WORDS = [
   'no',
@@ -41,7 +42,7 @@ export interface AutoAdded {
   total: number;
   /** Brands a person added. */
   manual: number;
-  /** The UTC day the rule first added a brand, or null when it never has. */
+  /** The day, in the reader's zone, the rule first added a brand; null for never. */
   firstDay: string | null;
   /** The brands it added on that day, in the order of the list. */
   firstNames: string[];
@@ -50,10 +51,11 @@ export interface AutoAdded {
 /** Which brands of the list the daily rule added, and which it added first. */
 export function autoAdded(
   brands: Pick<BrandListItem, 'name' | 'promotion'>[],
+  zone: string,
 ): AutoAdded {
   const added = brands.flatMap((brand) =>
     brand.promotion
-      ? [{ name: brand.name, day: brand.promotion.promotedAt.slice(0, 10) }]
+      ? [{ name: brand.name, day: localDay(brand.promotion.promotedAt, zone) }]
       : [],
   );
   const firstDay = added.map((brand) => brand.day).sort()[0] ?? null;

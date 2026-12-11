@@ -6,7 +6,9 @@
 // - An "answer" is a `responses` row with status `ok` that has been parsed.
 //   An answer still waiting for the parser has no mentions yet, and counting
 //   it would look like an answer that names no brand.
-// - A "day" is the UTC date of the answer's run slot.
+// - A "day" is the date of the answer's run slot in the query's time zone,
+//   UTC when it names none. The routes have already turned `tz` into the name
+//   PostgreSQL has for the zone.
 
 import {
   ENGINE_IDS,
@@ -19,6 +21,7 @@ import {
 } from '@tracker/core';
 import { engines, type Database } from '@tracker/db';
 import { sql, type SQL } from 'drizzle-orm';
+import { DEFAULT_ZONE, endOfDay, startOfDay } from '../zones.ts';
 
 export const rate = (count: number, n: number): Rate => ({
   value: n === 0 ? null : count / n,
@@ -30,21 +33,24 @@ export const mean = (sum: number, n: number): Mean => ({
   n,
 });
 
-/** The run's slot as a UTC day, `YYYY-MM-DD`. Every query names runs `r`. */
-export const DAY = sql`to_char(r.slot at time zone 'UTC', 'YYYY-MM-DD')`;
+/** The time zone of the query's days. */
+const zoneOf = (query: MetricsQuery): string => query.tz ?? DEFAULT_ZONE;
+
+/**
+ * The run's slot as a day in the query's time zone, `YYYY-MM-DD`. Every query
+ * names runs `r`.
+ */
+export const dayOf = (query: MetricsQuery): SQL =>
+  sql`to_char(r.slot at time zone ${zoneOf(query)}, 'YYYY-MM-DD')`;
 
 /** The project and the days asked for: both days included, by the run's slot. */
 export function scope(projectId: number, query: MetricsQuery): SQL {
   const parts = [sql`r.project_id = ${projectId}`];
   if (query.from) {
-    parts.push(sql`r.slot >= ${`${query.from}T00:00:00Z`}::timestamptz`);
+    parts.push(sql`r.slot >= ${startOfDay(query.from, zoneOf(query))}`);
   }
   if (query.to) {
-    parts.push(
-      // 24 hours, not 1 day: a day is added in the session's time zone,
-      // which need not be UTC.
-      sql`r.slot < ${`${query.to}T00:00:00Z`}::timestamptz + interval '24 hours'`,
-    );
+    parts.push(sql`r.slot < ${endOfDay(query.to, zoneOf(query))}`);
   }
   return sql.join(parts, sql` and `);
 }
@@ -83,7 +89,7 @@ export async function common(
     first_day: string | null;
     last_day: string | null;
   }>(sql`
-    select min(${DAY}) as first_day, max(${DAY}) as last_day
+    select min(${dayOf(query)}) as first_day, max(${dayOf(query)}) as last_day
     from responses a join runs r on r.id = a.run_id
     where ${scope(projectId, query)} and ${counted}
   `);
@@ -125,7 +131,7 @@ export async function loadAnswers(
   query: MetricsQuery,
 ): Promise<AnswerRow[]> {
   const { rows } = await db.execute<AnswerRow>(sql`
-    select a.id::int as id, ${DAY} as day, a.run_id::int as run_id,
+    select a.id::int as id, ${dayOf(query)} as day, a.run_id::int as run_id,
       a.prompt_id::int as prompt_id, a.engine_id,
       a.sample_no::int as sample_no,
       coalesce(

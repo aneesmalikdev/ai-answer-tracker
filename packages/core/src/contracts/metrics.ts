@@ -21,8 +21,9 @@
 // - An "answer" is a `responses` row with status `ok` that the parser has read
 //   (`parse_status` is `parsed`). A row still waiting for the parser, or one
 //   it failed on, is not counted as an answer.
-// - A "day" is the UTC calendar date of the answer's run slot (`runs.slot`), so
-//   every sample of one run falls on the same day.
+// - A "day" is the calendar date of the answer's run slot (`runs.slot`) in the
+//   query's time zone, `tz`, which is UTC when the query names none. Every
+//   sample of one run falls on the same day.
 // - A "group" is the set of answers of one day, one prompt, and one engine:
 //   the same question asked several times that day. With one sample per run
 //   the answers are hours apart, one from each of the day's runs.
@@ -33,8 +34,29 @@ import { EngineIdSchema } from './engine.ts';
 
 const Id = z.int().positive();
 const Count = z.int().nonnegative();
-/** A UTC calendar date, `YYYY-MM-DD`. */
+/** A calendar date, `YYYY-MM-DD`, in the time zone of the query. */
 const Day = z.iso.date();
+
+/** Whether JavaScript's Intl knows `name` as a time zone. */
+function isKnownZone(name: string): boolean {
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: name });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A time zone by its IANA name, as a browser reports it: "Asia/Dubai", "UTC".
+ * It must start with a letter, so an offset such as "+04:00" is refused:
+ * PostgreSQL would read its sign the other way round.
+ */
+export const TimeZoneSchema = z
+  .string()
+  .max(64)
+  .regex(/^[A-Za-z][A-Za-z0-9_+-]*(?:\/[A-Za-z0-9_+-]+)*$/, 'not a zone name')
+  .refine(isKnownZone, 'not a known time zone');
 
 /** A value exists exactly when there was something to measure. */
 const hasValueOnlyWithSamples = (value: number | null, n: number) =>
@@ -94,6 +116,11 @@ export type Percentiles = z.infer<typeof PercentilesSchema>;
 export const MetricsQuerySchema = z.object({
   from: Day.optional(),
   to: Day.optional(),
+  /**
+   * The time zone the days are counted in: `from`, `to`, and every day of the
+   * response. UTC when left out.
+   */
+  tz: TimeZoneSchema.optional(),
 });
 export type MetricsQuery = z.infer<typeof MetricsQuerySchema>;
 

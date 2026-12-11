@@ -15,6 +15,7 @@ import {
 } from '@/lib/api';
 import { count, plural } from '@/lib/format';
 import { toRange } from '@/lib/params';
+import { readZone } from '@/lib/zone-server';
 import {
   amount,
   between,
@@ -43,6 +44,7 @@ export default async function PromptsPage({
 }) {
   const range = toRange(await searchParams);
   const project = await getProject();
+  const zone = await readZone();
   const [matrix, volatility, brandList, promptList] = await Promise.all([
     getPromptMatrix(project.id, range),
     getVolatility(project.id, range),
@@ -73,7 +75,7 @@ export default async function PromptsPage({
   const missing = promptList.items.length - matrix.prompts.length;
 
   return (
-    <PageShell range={matrix.range} computedAt={matrix.generatedAt}>
+    <PageShell range={matrix.range} computedAt={matrix.generatedAt} zone={zone}>
       <PageTitle title="Prompts">
         Which questions bring up which brands, and how stable are the answers?{' '}
         {plural(promptList.items.length, 'fixed question')}; each cell is the

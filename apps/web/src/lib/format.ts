@@ -1,5 +1,6 @@
-// How the dashboard writes numbers and times. Every time is UTC, because a
-// "day" in the metrics is a UTC calendar date.
+// How the dashboard writes numbers and times. Every time is in the reader's
+// time zone, the zone the API counts the days of the metrics in: lib/zone
+// says how the server learns it.
 
 import type { Mean, Rate } from '@tracker/core';
 
@@ -77,25 +78,65 @@ export function usd(value: number | null | undefined): string {
   return `$${value.toFixed(value < 1 ? 3 : 2)}`;
 }
 
-/** "2026-12-09" → "9 Dec". Takes a day or a full timestamp. */
+/** "2026-12-09" → "9 Dec". Takes a day; `localDay` makes one of a timestamp. */
 export function dayShort(iso: string): string {
   const [, month, date] = iso.slice(0, 10).split('-').map(Number);
   return `${date} ${MONTHS[(month ?? 1) - 1]}`;
 }
 
-/** "2026-12-09" → "9 Dec 2026". Takes a day or a full timestamp. */
+/** "2026-12-09" → "9 Dec 2026". Takes a day; `localDay` makes one of a timestamp. */
 export function day(iso: string): string {
   return `${dayShort(iso)} ${iso.slice(0, 4)}`;
 }
 
-/** "2026-12-09T18:00:00.000Z" → "18:00 UTC". */
-export function time(iso: string): string {
-  return `${iso.slice(11, 16)} UTC`;
+/** One formatter per zone: building one is slow, using one is fast. */
+const clockFormats = new Map<string, Intl.DateTimeFormat>();
+
+/** The date and the clock of the moment `iso` in `zone`. */
+function clockIn(iso: string, zone: string) {
+  let format = clockFormats.get(zone);
+  if (!format) {
+    format = new Intl.DateTimeFormat('en-US', {
+      timeZone: zone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+    });
+    clockFormats.set(zone, format);
+  }
+  const part: Partial<Record<Intl.DateTimeFormatPartTypes, string>> = {};
+  for (const { type, value } of format.formatToParts(new Date(iso))) {
+    part[type] = value;
+  }
+  return {
+    day: `${part.year}-${part.month}-${part.day}`,
+    minutes: `${part.hour}:${part.minute}`,
+    seconds: `${part.hour}:${part.minute}:${part.second}`,
+  };
 }
 
-/** "2026-12-09T18:00:00.000Z" → "9 Dec 2026, 18:00 UTC". Null → "–". */
-export function dateTime(iso: string | null | undefined): string {
-  return iso ? `${day(iso)}, ${time(iso)}` : NONE;
+/** The day of a timestamp in `zone`: "2026-12-09T22:00:00.000Z" → "2026-12-10" in Dubai. */
+export function localDay(iso: string, zone: string): string {
+  return clockIn(iso, zone).day;
+}
+
+/** The clock time of a timestamp in `zone`: "2026-12-09T18:00:00.000Z" → "22:00" in Dubai. */
+export function time(iso: string, zone: string): string {
+  return clockIn(iso, zone).minutes;
+}
+
+/** `time` with the seconds: "22:00:12". */
+export function timeWithSeconds(iso: string, zone: string): string {
+  return clockIn(iso, zone).seconds;
+}
+
+/** "2026-12-09T18:00:00.000Z" → "9 Dec 2026, 22:00" in Dubai. Null → "–". */
+export function dateTime(iso: string | null | undefined, zone: string): string {
+  return iso ? `${day(localDay(iso, zone))}, ${time(iso, zone)}` : NONE;
 }
 
 /** The days the data covers: "9 Dec 2026" or "8 Dec 2026 to 10 Dec 2026". */

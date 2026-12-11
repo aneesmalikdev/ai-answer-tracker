@@ -11,9 +11,13 @@ import {
 } from './range.ts';
 
 describe('the date range in the header', () => {
-  it('takes today as a UTC date', () => {
-    expect(today(new Date('2026-12-11T23:59:59Z'))).toBe('2026-12-11');
-    expect(today(new Date('2026-12-12T00:00:00Z'))).toBe('2026-12-12');
+  it("takes today as a date in the reader's zone", () => {
+    const late = new Date('2026-12-11T23:59:59Z');
+    expect(today('UTC', late)).toBe('2026-12-11');
+    expect(today('UTC', new Date('2026-12-12T00:00:00Z'))).toBe('2026-12-12');
+    // Already the next morning in Dubai, still the afternoon in Los Angeles.
+    expect(today('Asia/Dubai', late)).toBe('2026-12-12');
+    expect(today('America/Los_Angeles', late)).toBe('2026-12-11');
   });
 
   it('counts days across months and years', () => {

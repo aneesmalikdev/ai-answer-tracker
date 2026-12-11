@@ -1396,6 +1396,29 @@
     padding: 6px 8px;
     max-width: 100%;
   }
+  /* The browser's own arrow sits against the right border, whatever the
+     padding. This one is drawn 10px inside it, in the caption colour of the
+     theme, and the right padding keeps the text clear of it. */
+  .aat select {
+    appearance: none;
+    padding-right: 30px;
+    background-image:
+      linear-gradient(45deg, transparent 50%, var(--muted-foreground) 50%),
+      linear-gradient(135deg, var(--muted-foreground) 50%, transparent 50%);
+    background-position:
+      calc(100% - 15px) calc(50% + 1px),
+      calc(100% - 10px) calc(50% + 1px);
+    background-size: 5px 5px;
+    background-repeat: no-repeat;
+    cursor: pointer;
+  }
+  @media (forced-colors: active) {
+    .aat select {
+      appearance: auto;
+      background-image: none;
+      padding-right: 8px;
+    }
+  }
   .aat .btn {
     cursor: pointer;
     background: var(--primary);

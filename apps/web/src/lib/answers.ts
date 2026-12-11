@@ -32,7 +32,7 @@ export interface CallFilters {
   promptId?: number | undefined;
   brandId?: number | undefined;
   status?: Status | undefined;
-  /** One UTC day, inside the date range of the header. */
+  /** One day in the reader's zone, inside the date range of the header. */
   day?: string | undefined;
 }
 
@@ -170,11 +170,6 @@ export function outcomeLabel(outcome: string): string {
   return outcome.replace(/_/g, ' ');
 }
 
-/** "2026-12-10T06:00:12.345Z" → "06:00:12 UTC". */
-export function clock(iso: string): string {
-  return `${iso.slice(11, 19)} UTC`;
-}
-
 /** The address when it is an http or https one, or null: nothing else becomes a link. */
 export function safeUrl(url: string): string | null {
   try {
@@ -239,8 +234,8 @@ type CallDetail = Pick<
   | 'parsedAt'
 >;
 
-/** The facts of one call, in the order the page lists them. */
-export function callFacts(call: CallDetail): FactView[] {
+/** The facts of one call, in the order the page lists them, times in `zone`. */
+export function callFacts(call: CallDetail, zone: string): FactView[] {
   const { status } = call;
   const counted = (label: string, value: number | null): FactView =>
     value === null
@@ -263,12 +258,12 @@ export function callFacts(call: CallDetail): FactView[] {
     call.sampleNo > 1
       ? {
           label: 'Scheduled run',
-          value: dateTime(call.slot),
+          value: dateTime(call.slot, zone),
           why: `sample ${call.sampleNo} of this run`,
         }
-      : { label: 'Scheduled run', value: dateTime(call.slot) },
+      : { label: 'Scheduled run', value: dateTime(call.slot, zone) },
     call.completedAt
-      ? { label: 'Completed', value: dateTime(call.completedAt) }
+      ? { label: 'Completed', value: dateTime(call.completedAt, zone) }
       : {
           label: 'Completed',
           value: NONE,
@@ -299,7 +294,7 @@ export function callFacts(call: CallDetail): FactView[] {
       ? {
           label: 'Parser',
           value: `version ${call.parserVersion}`,
-          why: `read ${dateTime(call.parsedAt)}`,
+          why: `read ${dateTime(call.parsedAt, zone)}`,
         }
       : {
           label: 'Parser',
@@ -315,9 +310,10 @@ export function callFacts(call: CallDetail): FactView[] {
 /** Which model read the answer and when, as one sentence. Null: not read. */
 export function analysisLine(
   analysis: ResponseDetail['analysis'],
+  zone: string,
 ): string | null {
   if (!analysis) return null;
-  const when = `on ${dateTime(analysis.analysedAt)} (reading version ${analysis.analysisVersion})`;
+  const when = `on ${dateTime(analysis.analysedAt, zone)} (reading version ${analysis.analysisVersion})`;
   if (analysis.status === 'failed') {
     return `The model stage tried to read this answer ${when} and failed${
       analysis.model ? `; the model was ${analysis.model}` : ''

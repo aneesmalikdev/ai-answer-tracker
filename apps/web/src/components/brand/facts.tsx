@@ -1,7 +1,7 @@
 import type { BrandDetailResponse, BrandPromotion } from '@tracker/core';
 import { Badge } from '@/components/badge';
 import { Fact } from '@/components/stat-tile';
-import { count, day } from '@/lib/format';
+import { count, day, localDay } from '@/lib/format';
 
 /**
  * What is known about the brand itself: its site, the names the parser
@@ -12,6 +12,7 @@ export function BrandFacts({
   rank,
   trackedSince,
   promotion,
+  zone,
 }: {
   brand: BrandDetailResponse['brand'];
   rank: BrandDetailResponse['rank'];
@@ -19,6 +20,8 @@ export function BrandFacts({
   trackedSince?: string | undefined;
   /** What the daily rule saw when it added the brand. Null: a person did. */
   promotion: BrandPromotion | null;
+  /** The reader's time zone, which the two days above are written in. */
+  zone: string;
 }) {
   return (
     <dl
@@ -66,11 +69,11 @@ export function BrandFacts({
           label="Tracked since"
           why={
             promotion
-              ? `added automatically by the daily rule on ${day(promotion.promotedAt)}, named in ${count(promotion.answers)} of ${count(promotion.sample)} answers`
+              ? `added automatically by the daily rule on ${day(localDay(promotion.promotedAt, zone))}, named in ${count(promotion.answers)} of ${count(promotion.sample)} answers`
               : 'added by a person'
           }
         >
-          {day(trackedSince)}
+          {day(localDay(trackedSince, zone))}
           {promotion ? (
             <Badge kind="auto" style={{ marginLeft: 6 }}>
               added automatically

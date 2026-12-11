@@ -30,18 +30,17 @@ import { and, asc, count, desc, eq, exists, gte, lt, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import * as z from 'zod';
 import { HttpError, validate } from '../errors.ts';
+import {
+  createZoneResolver,
+  DEFAULT_ZONE,
+  endOfDay,
+  startOfDay,
+} from '../zones.ts';
 import { storableDays } from './days.ts';
 
 const ParamsSchema = z.object({ id: z.coerce.number().int().positive() });
 /** The contract's query string, without the days PostgreSQL cannot hold. */
 const ListQuerySchema = ResponseListQuerySchema.extend(storableDays);
-
-/**
- * Midnight UTC at the start of a `YYYY-MM-DD` day, as PostgreSQL reads it.
- * Not a JavaScript date: the day after 9999-12-31 is in the year 10000, which
- * a date sent from here would spell in a way PostgreSQL refuses.
- */
-const startOfDay = (day: string) => sql`${`${day}T00:00:00Z`}::timestamptz`;
 
 /**
  * The tracked brand at position 1, or null. A subquery rather than a join, so
@@ -142,15 +141,14 @@ export async function listResponses(
               ),
             ),
         ),
-    // Days are UTC calendar days of the run's slot, both ends included.
+    // Days of the run's slot in the query's time zone, both ends included.
+    // The route has turned `tz` into PostgreSQL's name for the zone.
     query.from === undefined
       ? undefined
-      : gte(runs.slot, startOfDay(query.from)),
+      : gte(runs.slot, startOfDay(query.from, query.tz ?? DEFAULT_ZONE)),
     query.to === undefined
       ? undefined
-      : // 24 hours, not 1 day: a day is added in the session's time zone,
-        // which need not be UTC.
-        lt(runs.slot, sql`${startOfDay(query.to)} + interval '24 hours'`),
+      : lt(runs.slot, endOfDay(query.to, query.tz ?? DEFAULT_ZONE)),
   ];
 
   // One row more than the page holds tells whether there is a next page.
@@ -316,9 +314,12 @@ export async function getResponse(
 }
 
 export function responseRoutes(app: FastifyInstance, db: Database): void {
-  app.get('/responses', async (request) =>
-    listResponses(db, validate(ListQuerySchema, request.query, 'query string')),
-  );
+  const zoneFor = createZoneResolver(db);
+
+  app.get('/responses', async (request) => {
+    const query = validate(ListQuerySchema, request.query, 'query string');
+    return listResponses(db, { ...query, tz: await zoneFor(query.tz) });
+  });
 
   app.get('/responses/:id', async (request) => {
     const { id } = validate(ParamsSchema, request.params, 'answer id');

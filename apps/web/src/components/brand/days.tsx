@@ -26,7 +26,7 @@ export function BrandDays({
   engines: EngineRef[];
   /** The answers of a full day. */
   full: number;
-  /** Today's UTC date: only that day can be in progress. */
+  /** Today's date in the reader's zone: only that day can be in progress. */
   today: string;
   /** Every answer of one day. */
   dayHref: (day: string) => string;

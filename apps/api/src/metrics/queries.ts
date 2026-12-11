@@ -23,8 +23,8 @@ import { brands, prompts, type Database } from '@tracker/db';
 import { asc, eq, sql } from 'drizzle-orm';
 import {
   common,
+  dayOf,
   FINISHED_CALL,
-  DAY,
   jaccard,
   mean,
   PARSED_ANSWER,
@@ -64,7 +64,7 @@ export async function visibility(
   const [head, answerCells, mentionCells, brandRows] = await Promise.all([
     common(db, projectId, query),
     db.execute<AnswerCell>(sql`
-      select ${DAY} as day, a.engine_id,
+      select ${dayOf(query)} as day, a.engine_id,
         count(*)::int as answers,
         count(*) filter (
           where exists (select 1 from mentions m where m.response_id = a.id)
@@ -74,7 +74,7 @@ export async function visibility(
       group by 1, 2
     `),
     db.execute<MentionCell>(sql`
-      select m.brand_id::int as brand_id, ${DAY} as day, a.engine_id,
+      select m.brand_id::int as brand_id, ${dayOf(query)} as day, a.engine_id,
         count(*)::int as mentioned,
         sum(m.position)::int as position_sum,
         count(*) filter (where m.position = 1)::int as first_place,
@@ -189,7 +189,7 @@ interface Group {
 }
 
 /**
- * The group an answer belongs to: one UTC day, one prompt, one engine. Not one
+ * The group an answer belongs to: one day, one prompt, one engine. Not one
  * run: with one sample per run, a run alone has nothing to compare.
  */
 const groupKey = (answer: AnswerBrands) =>
@@ -239,7 +239,7 @@ export async function volatility(
   const [head, answers, promptRows] = await Promise.all([
     common(db, projectId, query),
     db.execute<AnswerBrands>(sql`
-      select ${DAY} as day, a.prompt_id::int as prompt_id, a.engine_id,
+      select ${dayOf(query)} as day, a.prompt_id::int as prompt_id, a.engine_id,
         coalesce(
           (
             select array_agg(m.brand_id::int order by m.position)

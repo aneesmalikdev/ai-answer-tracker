@@ -9,6 +9,7 @@ import { ENGINES } from '@/lib/engines';
 import { count, day, time } from '@/lib/format';
 import { EMPTY_CELLS, cellKind, tintOf, type GridDay } from '@/lib/prompts';
 import { cx } from '@/lib/utils';
+import { zoneLabel } from '@/lib/zone';
 
 /** The first brands in the order of their tints, with how often each led. */
 export type FirstBrandOrder = { brandId: number; times: number }[];
@@ -86,6 +87,7 @@ export function FirstBrandGrid({
   order,
   brands,
   showSample,
+  zone,
 }: {
   engines: EngineRef[];
   /** From `gridDays()`: the newest day first. */
@@ -94,6 +96,8 @@ export function FirstBrandGrid({
   brands: Map<number, BrandListItem>;
   /** The question is asked more than once per run: name the sample. */
   showSample: boolean;
+  /** The reader's time zone, which `gridDays()` counted the days in. */
+  zone: string;
 }) {
   return (
     <div className="tw">
@@ -101,7 +105,7 @@ export function FirstBrandGrid({
         <thead>
           <tr>
             <th scope="col" className="l pin">
-              Run<small>UTC, newest first</small>
+              Run<small>{zoneLabel(zone)}, newest first</small>
             </th>
             {engines.map((engine) => (
               <th key={engine.id} scope="col" className="l">
@@ -141,7 +145,7 @@ export function FirstBrandGrid({
             {group.runs.map((run) => (
               <tr key={run.key}>
                 <td className="l pin mono" style={{ verticalAlign: 'middle' }}>
-                  {time(run.slot)}
+                  {time(run.slot, zone)}
                   {showSample ? (
                     <span className="n">sample {run.sampleNo}</span>
                   ) : null}

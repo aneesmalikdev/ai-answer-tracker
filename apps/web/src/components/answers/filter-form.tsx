@@ -112,7 +112,7 @@ export function FilterForm({
           ))}
         </select>
       </Field>
-      <Field label="Day (UTC)">
+      <Field label="Day">
         <select name="day" defaultValue={filters.day ?? ''}>
           <option value="">All days</option>
           {days.map((one) => (

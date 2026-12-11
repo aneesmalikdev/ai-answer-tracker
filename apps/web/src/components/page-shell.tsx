@@ -10,6 +10,7 @@ export function PageShell({
   children,
   range,
   computedAt,
+  zone,
   style,
 }: {
   children: ReactNode;
@@ -17,6 +18,8 @@ export function PageShell({
   range?: DataRange | null;
   /** `generatedAt` of a metrics response. */
   computedAt?: string | null;
+  /** The reader's time zone, which the days and times are in: lib/zone. */
+  zone?: string;
   style?: CSSProperties;
 }) {
   return (
@@ -28,7 +31,7 @@ export function PageShell({
       >
         {children}
       </main>
-      <SiteFooter range={range} computedAt={computedAt} />
+      <SiteFooter range={range} computedAt={computedAt} zone={zone} />
     </>
   );
 }

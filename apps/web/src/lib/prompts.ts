@@ -2,7 +2,7 @@
 // the matrix rests on, the cell of the first-brand grid, and the grid's rows.
 
 import type { EngineId, PromptCell, ResponseSummary } from '@tracker/core';
-import { THIN, count, day, plural } from './format.ts';
+import { THIN, count, day, localDay, plural } from './format.ts';
 
 /** The smallest and the largest of some sample sizes. */
 export interface SampleRange {
@@ -153,14 +153,17 @@ export interface GridRun {
   cells: Partial<Record<EngineId, ResponseSummary>>;
 }
 
-/** The runs of one UTC day. */
+/** The runs of one day in the reader's zone. */
 export interface GridDay {
   day: string;
   runs: GridRun[];
 }
 
-/** The calls of one prompt as rows by day, the newest day and run first. */
-export function gridDays(items: ResponseSummary[]): GridDay[] {
+/**
+ * The calls of one prompt as rows by day in `zone`, the newest day and run
+ * first.
+ */
+export function gridDays(items: ResponseSummary[], zone: string): GridDay[] {
   const runs = new Map<string, GridRun>();
   for (const item of items) {
     const key = `${item.runId}|${item.sampleNo}`;
@@ -180,7 +183,7 @@ export function gridDays(items: ResponseSummary[]): GridDay[] {
   );
   const days: GridDay[] = [];
   for (const run of sorted) {
-    const day = run.slot.slice(0, 10);
+    const day = localDay(run.slot, zone);
     const last = days.at(-1);
     if (last && last.day === day) last.runs.push(run);
     else days.push({ day, runs: [run] });

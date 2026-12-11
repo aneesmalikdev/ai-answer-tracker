@@ -13,11 +13,11 @@
 import * as z from 'zod';
 import { MentionAnalysisSchema } from './analysis.ts';
 import { EngineIdSchema } from './engine.ts';
-import { EngineRefSchema } from './metrics.ts';
+import { EngineRefSchema, TimeZoneSchema } from './metrics.ts';
 
 const Id = z.int().positive();
 const Count = z.int().nonnegative();
-/** A UTC calendar date, `YYYY-MM-DD`. */
+/** A calendar date, `YYYY-MM-DD`, in the time zone of the query. */
 const Day = z.iso.date();
 const Timestamp = z.iso.datetime();
 /** A whole number that arrives as text in a query string. */
@@ -59,6 +59,8 @@ export const ResponseListQuerySchema = z.object({
   /** Inclusive days by the run's slot, the same days the metrics routes use. */
   from: Day.optional(),
   to: Day.optional(),
+  /** The time zone of `from` and `to`. UTC when left out. */
+  tz: TimeZoneSchema.optional(),
   limit: z.coerce
     .number()
     .int()
@@ -74,7 +76,10 @@ export type ResponseListQuery = z.infer<typeof ResponseListQuerySchema>;
 export const ResponseSummarySchema = z.object({
   id: Id,
   runId: Id,
-  /** The run's scheduled time. Its UTC date is the answer's day in the metrics. */
+  /**
+   * The run's scheduled time. Its date in the query's time zone is the
+   * answer's day in the metrics.
+   */
   slot: Timestamp,
   prompt: z.object({ id: Id, text: z.string() }),
   engineId: EngineIdSchema,

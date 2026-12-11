@@ -39,6 +39,7 @@ import {
   type SortColumn,
 } from '@/lib/overview';
 import { toRange } from '@/lib/params';
+import { readZone } from '@/lib/zone-server';
 import { today } from '@/lib/range';
 
 /** What the sentence above the brand table calls each column. */
@@ -76,6 +77,7 @@ export default async function OverviewPage({
   const query = await searchParams;
   const range = toRange(query);
   const project = await getProject();
+  const zone = await readZone();
   const [
     visibility,
     volatility,
@@ -109,7 +111,7 @@ export default async function OverviewPage({
   }));
   const prompts = promptList.items.filter((prompt) => prompt.active).length;
   const full = fullDay(prompts, engines.length);
-  const now = today();
+  const now = today(zone);
   const progress = inProgress(visibility.days, full, now);
 
   // The order of the table and the highlighted brands live in the address.
@@ -143,10 +145,15 @@ export default async function OverviewPage({
   );
 
   return (
-    <PageShell range={visibility.range} computedAt={visibility.generatedAt}>
+    <PageShell
+      range={visibility.range}
+      computedAt={visibility.generatedAt}
+      zone={zone}
+    >
       <Hero
         projectName={project.name}
         computedAt={visibility.generatedAt}
+        zone={zone}
         volatility={volatility}
         prompts={prompts}
         range={range}

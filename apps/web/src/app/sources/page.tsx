@@ -21,6 +21,7 @@ import {
 import { count, plural, rate } from '@/lib/format';
 import { toId, toRange } from '@/lib/params';
 import { kindSplit } from '@/lib/sources';
+import { readZone } from '@/lib/zone-server';
 
 export const metadata: Metadata = { title: 'Sources' };
 
@@ -43,6 +44,7 @@ export default async function SourcesPage({
   }
 
   const project = await getProject();
+  const zone = await readZone();
   // The scale of an engine's bars: its answers among the ones counted. For one
   // brand, those are the engine's answers that name the brand.
   const [sources, brandList, engineAnswers] = await Promise.all([
@@ -78,7 +80,11 @@ export default async function SourcesPage({
   const allSources = withQuery('/sources', range);
 
   return (
-    <PageShell range={sources.range} computedAt={sources.generatedAt}>
+    <PageShell
+      range={sources.range}
+      computedAt={sources.generatedAt}
+      zone={zone}
+    >
       <PageTitle
         crumb={
           brand ? (

@@ -11,6 +11,7 @@ import { getPerception, getPipeline, getProject, withQuery } from '@/lib/api';
 import { count, mean, rate, usd } from '@/lib/format';
 import { toRange } from '@/lib/params';
 import { failedCalls, percentiles, sampleOf } from '@/lib/pipeline';
+import { readZone } from '@/lib/zone-server';
 
 export const metadata: Metadata = { title: 'Pipeline' };
 
@@ -21,6 +22,7 @@ export default async function PipelinePage({
 }) {
   const range = toRange(await searchParams);
   const project = await getProject();
+  const zone = await readZone();
   const [pipeline, perception] = await Promise.all([
     getPipeline(project.id, range),
     getPerception(project.id, range),
@@ -38,7 +40,11 @@ export default async function PipelinePage({
   const waited = sampleOf(wait, 'answers');
 
   return (
-    <PageShell range={pipeline.range} computedAt={pipeline.generatedAt}>
+    <PageShell
+      range={pipeline.range}
+      computedAt={pipeline.generatedAt}
+      zone={zone}
+    >
       <PageTitle title="Pipeline">
         Does the machinery work? Every call to an engine, its retries and
         failures, and the two steps that read the answers. One total for the

@@ -5,8 +5,9 @@ import { BrandName } from '@/components/brand-name';
 import { EngineName } from '@/components/engine-name';
 import { withQuery } from '@/lib/api';
 import { noBrandReason, noLatencyReason } from '@/lib/answers';
-import { NONE, day, seconds, time } from '@/lib/format';
+import { NONE, day, localDay, seconds, time } from '@/lib/format';
 import type { DateRange } from '@/lib/params';
+import { zoneLabel } from '@/lib/zone';
 
 /**
  * The first tracked brand an answer names, or a dash with the reason there is
@@ -47,12 +48,15 @@ export function CallsTable({
   calls,
   domains,
   range,
+  zone,
 }: {
   calls: ResponseSummary[];
   /** The site of each tracked brand, by brand id. */
   domains: Map<number, string | null>;
   /** Carried along by every link. */
   range: DateRange;
+  /** The reader's time zone. */
+  zone: string;
 }) {
   return (
     <div className="tw">
@@ -60,7 +64,7 @@ export function CallsTable({
         <thead>
           <tr>
             <th scope="col" className="l pin">
-              Run<small>UTC</small>
+              Run<small>{zoneLabel(zone)}</small>
             </th>
             <th scope="col" className="l">
               Engine
@@ -84,10 +88,10 @@ export function CallsTable({
                 {/* On a narrow screen the cell breaks once, after the date. */}
                 <Link href={withQuery(`/responses/${call.id}`, range)}>
                   <span style={{ whiteSpace: 'nowrap' }}>
-                    {day(call.slot)},
+                    {day(localDay(call.slot, zone))},
                   </span>{' '}
                   <span style={{ whiteSpace: 'nowrap' }}>
-                    {time(call.slot)}
+                    {time(call.slot, zone)}
                   </span>
                 </Link>
                 <span className="n">call {call.id}</span>
