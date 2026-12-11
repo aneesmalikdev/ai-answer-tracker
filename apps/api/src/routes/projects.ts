@@ -14,7 +14,13 @@ import {
   type ProjectList,
   type PromptList,
 } from '@tracker/core';
-import { brands, projects, prompts, type Database } from '@tracker/db';
+import {
+  brands,
+  projects,
+  promotions,
+  prompts,
+  type Database,
+} from '@tracker/db';
 import { and, asc, eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import * as z from 'zod';
@@ -46,14 +52,21 @@ export function projectRoutes(app: FastifyInstance, db: Database): void {
     const { id } = validate(ParamsSchema, request.params, 'project id');
     await requireProject(db, id);
     const rows = await db
-      .select()
+      .select({ brand: brands, promotion: promotions })
       .from(brands)
+      .leftJoin(promotions, eq(promotions.brandId, brands.id))
       .where(eq(brands.projectId, id))
       .orderBy(asc(brands.id));
     return {
-      items: rows.map((row) => ({
-        ...row,
-        createdAt: row.createdAt.toISOString(),
+      items: rows.map(({ brand, promotion }) => ({
+        ...brand,
+        createdAt: brand.createdAt.toISOString(),
+        // A brand with a promotion row was added by the tracker itself.
+        promotion: promotion && {
+          promotedAt: promotion.promotedAt.toISOString(),
+          answers: promotion.answers,
+          sample: promotion.sample,
+        },
       })),
     };
   });

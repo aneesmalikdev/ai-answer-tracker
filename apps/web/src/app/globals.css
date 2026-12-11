@@ -1,12 +1,32 @@
-@import 'tailwindcss';
-@import 'shadcn/tailwind.css';
+/* Tailwind without its reset ("preflight"). The design in design.css was
+   written against the browser's own defaults, and its markup is ported as it
+   is: links are underlined, headings are bold, paragraphs and lists keep their
+   margins. The reset would take all of that away. */
+@layer theme, base, components, utilities;
+@import 'tailwindcss/theme.css' layer(theme);
+@import 'tailwindcss/utilities.css' layer(utilities);
 
-/* The theme follows the system setting. There is no switch, so nothing is
-   stored and no script has to run before the first paint. */
-@custom-variant dark (@media (prefers-color-scheme: dark));
+/* `dark:` follows the reader's choice (`data-theme` on <html>) and, without
+   one, the system setting, as design.css does. */
+@custom-variant dark {
+  &:where([data-theme='dark'], [data-theme='dark'] *) {
+    @slot;
+  }
+  @media (prefers-color-scheme: dark) {
+    &:where(:not([data-theme='light'], [data-theme='light'] *)) {
+      @slot;
+    }
+  }
+}
 
+/* Tailwind's names for the tokens that design.css defines, so `bg-card`,
+   `text-link`, or `border-engine-openai` work beside the design's classes. */
 @theme inline {
-  --font-sans: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-sans:
+    var(--font-plex-sans), system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono:
+    var(--font-plex-mono), ui-monospace, SFMono-Regular, Menlo, Consolas,
+    monospace;
   --font-heading: var(--font-sans);
   --color-ring: var(--ring);
   --color-input: var(--input);
@@ -26,93 +46,35 @@
   --color-card: var(--card);
   --color-foreground: var(--foreground);
   --color-background: var(--background);
-  --color-mark: var(--mark);
+  --color-header: var(--header);
+  --color-header-foreground: var(--header-foreground);
+  --color-header-muted: var(--header-muted);
+  --color-link: var(--link);
+  --color-signal-strong: var(--signal-strong);
+  --color-status-ok: var(--status-ok);
+  --color-engine-openai: var(--engine-openai);
+  --color-engine-anthropic: var(--engine-anthropic);
+  --color-engine-google: var(--engine-google);
+  --color-engine-perplexity: var(--engine-perplexity);
+  --color-series-1: var(--series-1);
+  --color-series-2: var(--series-2);
+  --color-series-3: var(--series-3);
+  --color-series-4: var(--series-4);
+  --color-series-5: var(--series-5);
+  --color-series-muted: var(--series-muted);
+  --color-thin: var(--thin);
+  --color-thin-bg: var(--thin-bg);
+  --color-reading: var(--reading);
+  --color-reading-bg: var(--reading-bg);
+  --color-reading-border: var(--reading-border);
   --radius-sm: calc(var(--radius) * 0.6);
   --radius-md: calc(var(--radius) * 0.8);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) * 1.4);
 }
 
-:root {
-  color-scheme: light;
-  --background: #f9f9f9;
-  --foreground: #191919;
-  --card: #ffffff;
-  --card-foreground: #191919;
-  --popover: #ffffff;
-  --popover-foreground: #191919;
-  --primary: #191919;
-  --primary-foreground: #ffffff;
-  --secondary: #efefef;
-  --secondary-foreground: #191919;
-  --muted: #f1f1f1;
-  /* 5.7:1 on the card and 5.4:1 on the page. */
-  --muted-foreground: #666666;
-  --accent: #efefef;
-  --accent-foreground: #191919;
-  --destructive: #c62f30;
-  --border: #e3e3e3;
-  --input: #e3e3e3;
-  --ring: #257de0;
-  --radius: 0.625rem;
-  /* The background of a brand's name inside an answer. */
-  --mark: #fde9a8;
-
-  /* Chart colours, in a fixed order. Each one belongs to a line's position in
-     the legend, and the names beside them carry the identity. */
-  --series-1: #257de0;
-  --series-2: #f47230;
-  --series-3: #00b894;
-  --series-4: #f2a600;
-  --series-5: #ee7fac;
-  --chart-grid: #e7e7e7;
-  --chart-axis: #c2c2c2;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
-    --background: #0b0b0b;
-    --foreground: #efefef;
-    --card: #191919;
-    --card-foreground: #efefef;
-    --popover: #191919;
-    --popover-foreground: #efefef;
-    --primary: #efefef;
-    --primary-foreground: #191919;
-    --secondary: #2a2a2a;
-    --secondary-foreground: #efefef;
-    --muted: #242424;
-    --muted-foreground: #a3a3a3;
-    --accent: #2a2a2a;
-    --accent-foreground: #efefef;
-    --destructive: #eb6263;
-    --border: #303030;
-    --input: #303030;
-    --ring: #338ced;
-    --mark: #5c4a0a;
-
-    --series-1: #338ced;
-    --series-2: #e76624;
-    --series-3: #00a888;
-    --series-4: #d28e05;
-    --series-5: #e24d8b;
-    --chart-grid: #303030;
-    --chart-axis: #474747;
-  }
-}
-
 @layer base {
   * {
     @apply border-border outline-ring/50;
-  }
-  html {
-    @apply font-sans;
-  }
-  body {
-    @apply bg-background text-foreground;
-  }
-  a {
-    @apply underline-offset-4;
   }
 }

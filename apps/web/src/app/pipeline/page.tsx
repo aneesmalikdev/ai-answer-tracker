@@ -1,200 +1,184 @@
-import type { PipelineStats } from '@tracker/core';
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { EmptyState } from '@/components/empty-state';
+import { PageShell } from '@/components/page-shell';
 import { PageTitle } from '@/components/page-title';
-import { StatTile } from '@/components/stat-tile';
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
-import { getPipeline, getProject, withQuery } from '@/lib/api';
-import { ENGINE_NAMES } from '@/lib/engines';
-import {
-  count,
-  dayRange,
-  decimal,
-  percent,
-  plural,
-  seconds,
-  usd,
-} from '@/lib/format';
+import { EngineTable } from '@/components/pipeline/engine-table';
+import { ModelStage } from '@/components/pipeline/model-stage';
+import { Section } from '@/components/section';
+import { FigureTile } from '@/components/stat-tile';
+import { getPerception, getPipeline, getProject, withQuery } from '@/lib/api';
+import { count, mean, rate, usd } from '@/lib/format';
+import { toRange } from '@/lib/params';
+import { failedCalls, percentiles, sampleOf } from '@/lib/pipeline';
 
 export const metadata: Metadata = { title: 'Pipeline' };
 
-/** The cells of one row of the table: an engine, or all of them together. */
-function StatCells({ stats }: { stats: PipelineStats }) {
-  return (
-    <>
-      <TableCell className="text-right tabular-nums">
-        {count(stats.calls)}
-      </TableCell>
-      <TableCell className="text-right tabular-nums">
-        {percent(stats.okRate.value)}
-        <span className="block text-xs text-muted-foreground">
-          {stats.okRate.count} of {stats.okRate.n}
-        </span>
-      </TableCell>
-      <TableCell className="text-right tabular-nums">
-        {decimal(stats.attemptsPerCall.value)}
-      </TableCell>
-      <TableCell className="text-right tabular-nums">
-        {percent(stats.retryRate.value)}
-        <span className="block text-xs text-muted-foreground">
-          {stats.retryRate.count} of {stats.retryRate.n}
-        </span>
-      </TableCell>
-      <TableCell className="text-right tabular-nums">
-        {seconds(stats.latencyMs.p50)}
-      </TableCell>
-      <TableCell className="text-right tabular-nums">
-        {seconds(stats.latencyMs.p95)}
-        <span className="block text-xs text-muted-foreground">
-          n = {stats.latencyMs.n}
-        </span>
-      </TableCell>
-      <TableCell className="text-right tabular-nums">
-        {usd(stats.costPer1000CallsUsd.value)}
-        <span className="block text-xs text-muted-foreground">
-          n = {stats.costPer1000CallsUsd.n}
-        </span>
-      </TableCell>
-    </>
-  );
-}
-
-export default async function PipelinePage() {
+export default async function PipelinePage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const range = toRange(await searchParams);
   const project = await getProject();
-  const pipeline = await getPipeline(project.id);
-  const { overall, parseDelayMs } = pipeline;
-  const range = dayRange(pipeline.range);
+  const [pipeline, perception] = await Promise.all([
+    getPipeline(project.id, range),
+    getPerception(project.id, range),
+  ]);
+  const { overall } = pipeline;
+  const failed = failedCalls(overall);
+  const tries = mean(overall.attemptsPerCall, { digits: 2 });
+  const latency = percentiles(overall.latencyMs, 'no successful call');
+  const calls = sampleOf(latency, 'successful calls');
+  const cost = mean(overall.costPer1000CallsUsd, {
+    format: usd,
+    why: 'no call with a cost',
+  });
+  const wait = percentiles(pipeline.parseDelayMs, 'no parsed answer');
+  const waited = sampleOf(wait, 'answers');
 
   return (
-    <>
+    <PageShell range={pipeline.range} computedAt={pipeline.generatedAt}>
       <PageTitle title="Pipeline">
-        How the collection behaved: every call to an engine, its retries, how
-        long it took, and what it is estimated to have cost.
-        {range ? ` ${range}, UTC.` : ''}
+        Does the machinery work? Every call to an engine, its retries and
+        failures, and the two steps that read the answers. One total for the
+        period.
       </PageTitle>
 
-      <section aria-label="In numbers" className="mb-8">
-        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-          <StatTile
-            label="Calls finished"
-            value={
-              <Link href="/responses" className="hover:underline">
-                {count(overall.calls)}
-              </Link>
-            }
-            sample={`${percent(overall.okRate.value)} answered (${overall.okRate.count} of ${overall.okRate.n})`}
-          />
-          <StatTile
-            label="Calls retried"
-            value={percent(overall.retryRate.value)}
-            sample={`${overall.retryRate.count} of ${plural(overall.retryRate.n, 'call')}`}
-          />
-          <StatTile
-            label="Median time to answer"
-            value={seconds(overall.latencyMs.p50)}
-            sample={`95th percentile ${seconds(overall.latencyMs.p95)}, n = ${overall.latencyMs.n}`}
-          />
-          <StatTile
-            label="Median wait for the parser"
-            value={seconds(parseDelayMs.p50)}
-            sample={`95th percentile ${seconds(parseDelayMs.p95)}, n = ${parseDelayMs.n}`}
-          />
-        </div>
-      </section>
-
-      <Card>
-        <CardHeader>
-          <CardTitle>
-            <h2>By engine</h2>
-          </CardTitle>
-          <CardDescription>
-            A call is one question to one engine. An attempt is one try at it.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead scope="col">Engine</TableHead>
-                <TableHead scope="col" className="text-right">
-                  Calls
-                </TableHead>
-                <TableHead scope="col" className="text-right">
-                  Answered
-                </TableHead>
-                <TableHead scope="col" className="text-right">
-                  Attempts per call
-                </TableHead>
-                <TableHead scope="col" className="text-right">
-                  Retried
-                </TableHead>
-                <TableHead scope="col" className="text-right">
-                  Median time
-                </TableHead>
-                <TableHead scope="col" className="text-right">
-                  95th percentile
-                </TableHead>
-                <TableHead scope="col" className="text-right">
-                  Cost of 1,000 calls
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {pipeline.byEngine.map((stats) => {
-                const engine = pipeline.engines.find(
-                  (entry) => entry.id === stats.engineId,
-                );
-                return (
-                  <TableRow key={stats.engineId}>
-                    <TableHead scope="row">
-                      <Link
-                        href={withQuery('/responses', {
-                          engineId: stats.engineId,
-                        })}
-                        className="underline decoration-foreground/30 hover:decoration-foreground"
-                      >
-                        {ENGINE_NAMES[stats.engineId]}
-                      </Link>
-                      <span className="block text-xs font-normal text-muted-foreground">
-                        {engine?.model}
-                      </span>
-                    </TableHead>
-                    <StatCells stats={stats} />
-                  </TableRow>
-                );
-              })}
-              <TableRow>
-                <TableHead scope="row">All engines</TableHead>
-                <StatCells stats={overall} />
-              </TableRow>
-            </TableBody>
-          </Table>
-          <p className="mt-3 text-xs text-muted-foreground">
-            Times are of the attempt that succeeded. Costs are estimates from a
-            price table, not invoices; n is the number of calls behind a figure.{' '}
-            <Link
-              href="/responses?status=failed"
-              className="underline hover:text-foreground"
+      {overall.calls === 0 ? (
+        <EmptyState title="No calls in this date range.">
+          {range.from || range.to ? (
+            <>
+              The range you chose holds no finished call to an engine, so there
+              is nothing to measure.{' '}
+              <Link href="/pipeline">Show the whole period</Link>.
+            </>
+          ) : (
+            'No call to an engine has finished yet, so there is nothing to measure.'
+          )}
+        </EmptyState>
+      ) : (
+        <>
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit,minmax(165px,1fr))',
+              gap: 10,
+              marginTop: 8,
+            }}
+          >
+            <FigureTile
+              label="Calls"
+              value={count(overall.calls)}
+              sample="open the list"
+              href={withQuery('/responses', range)}
+            />
+            <FigureTile
+              label="Succeeded"
+              view={rate(overall.okRate, { why: 'no calls' })}
             >
-              The calls that failed
-            </Link>
-          </p>
-        </CardContent>
-      </Card>
-    </>
+              {failed > 0 ? (
+                <Link
+                  className="n"
+                  href={withQuery('/responses', { ...range, status: 'failed' })}
+                  style={{ color: 'var(--destructive)' }}
+                >
+                  {count(failed)} failed
+                </Link>
+              ) : (
+                <span className="n">0 failed</span>
+              )}
+            </FigureTile>
+            <FigureTile
+              label="Needed a retry"
+              view={rate(overall.retryRate, { why: 'no calls' })}
+            >
+              {tries.className === 'nd' ? null : (
+                <span className="n">{tries.value} tries per call</span>
+              )}
+            </FigureTile>
+            <FigureTile
+              label="Latency, median"
+              view={{ ...latency, value: latency.p50, sample: calls }}
+            />
+            <FigureTile
+              label="Latency, 95th percentile"
+              view={{ ...latency, value: latency.p95, sample: calls }}
+            />
+            <FigureTile
+              label="Estimated cost per 1,000 calls"
+              view={{
+                ...cost,
+                sample:
+                  cost.className === 'nd'
+                    ? cost.sample
+                    : `${cost.sample} calls with a cost`,
+              }}
+              note="from price lists; failed calls are not in it"
+            />
+          </div>
+
+          <Section
+            title="Per engine"
+            description="Failures are shown as they are. A failed count opens those calls."
+          >
+            <EngineTable
+              rows={pipeline.byEngine}
+              engines={pipeline.engines}
+              range={range}
+            />
+          </Section>
+
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns:
+                'repeat(auto-fit,minmax(min(100%,420px),1fr))',
+              gap: '0 16px',
+            }}
+          >
+            <Section
+              title="The parser’s delay"
+              description="How long a stored answer waited until the fixed-rule parser had read it. Two figures, because they can be seconds and hours apart."
+            >
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: '1fr 1fr',
+                  gap: 10,
+                }}
+              >
+                <FigureTile
+                  label="Median"
+                  view={{ ...wait, value: wait.p50, sample: waited }}
+                />
+                <FigureTile
+                  label="95th percentile"
+                  view={{ ...wait, value: wait.p95, sample: waited }}
+                />
+              </div>
+              <p
+                className="cap"
+                style={{ margin: '10px 0 0', maxWidth: '60ch' }}
+              >
+                Expect seconds here. The earliest answers were parsed a second
+                time, hours or days later, before the time of the first parse
+                was stored separately; they count with the later time and can
+                raise the 95th percentile.
+              </p>
+            </Section>
+            <Section
+              title="The model stage"
+              description="The second language model that reads each parsed answer. These figures are counted about the stage; its readings are marked as readings wherever they appear."
+            >
+              <ModelStage
+                coverage={perception.coverage}
+                stage={perception.stage}
+              />
+            </Section>
+          </div>
+        </>
+      )}
+    </PageShell>
   );
 }

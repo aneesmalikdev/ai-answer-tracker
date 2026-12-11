@@ -26,7 +26,7 @@ import {
   type Sentiment,
   type Strength,
 } from '@tracker/core';
-import { nameKey } from '@tracker/core/analysis';
+import { nameKey, windowStanding } from '@tracker/core/analysis';
 import { parseAnswer } from '@tracker/core/parser';
 import { brands, ignoredProducts, type Database } from '@tracker/db';
 import { asc, eq, sql } from 'drizzle-orm';
@@ -96,6 +96,8 @@ export async function perception(
   db: Database,
   projectId: number,
   query: MetricsQuery,
+  /** The time the promotion rule's window ends at; a test sets it. */
+  now: () => Date = () => new Date(),
 ): Promise<PerceptionResponse> {
   const inScope = sql`${scope(projectId, query)} and ${PARSED_ANSWER}`;
   // A mention with its reading, when it has one.
@@ -290,6 +292,9 @@ export async function perception(
     if (shown.length === OTHER_PRODUCT_LIMIT) break;
     if (!isCovered(product.name)) shown.push(product);
   }
+  // Where each shown product stands against the promotion rule. The rule
+  // has its own window, so this does not follow the request's date range.
+  const standing = await windowStanding(db, projectId, { now });
 
   return {
     ...head,
@@ -329,6 +334,18 @@ export async function perception(
       // The most mentioned brand first; the sort is stable, so equal counts
       // stay in name order. The same order as the visibility response.
       .sort((a, b) => b.overall.mentions - a.overall.mentions),
-    others: shown,
+    others: shown.map((product) => ({
+      ...product,
+      windowAnswers: standing.answersOf(nameKey(product.name)),
+      nextRun: standing.outcomeOf(nameKey(product.name)),
+    })),
+    promotion: {
+      minShare: standing.minShare,
+      minAnswers: standing.minAnswers,
+      windowDays: standing.windowDays,
+      sample: standing.sample,
+      line: standing.line,
+      maxPerRun: standing.maxPerRun,
+    },
   };
 }

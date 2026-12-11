@@ -54,4 +54,44 @@ describe('highlight', () => {
     ]);
     expect(highlight('', [acme])).toEqual([]);
   });
+
+  it('gives back the answer as it is stored, not as the parser read it', () => {
+    // Full-width letters, a no-break space, a ligature, and a trade mark sign
+    // all change under NFKC; the parser finds "Acme AI" in the changed text.
+    const text = 'Try \uFF21cme\u00A0AI, the \uFB01rst\u2122.\nThen Bold.';
+
+    const segments = highlight(text, [acme, bold]);
+
+    expect(segments).toEqual([
+      { text: 'Try ' },
+      { text: '\uFF21cme\u00A0AI', brandId: 1 },
+      { text: ', the \uFB01rst\u2122.\nThen ' },
+      { text: 'Bold', brandId: 2 },
+      { text: '.' },
+    ]);
+    expect(segments.map((segment) => segment.text).join('')).toBe(text);
+  });
+
+  it('keeps a whole stored character when a name ends inside it', () => {
+    // "\u00BD" is one stored character that the parser reads as "1\u20442".
+    const x1 = { brandId: 3, name: 'X1', aliases: [], caseSensitive: false };
+
+    expect(highlight('Use X\u00BD now', [x1])).toEqual([
+      { text: 'Use ' },
+      { text: 'X\u00BD', brandId: 3 },
+      { text: ' now' },
+    ]);
+  });
+
+  it('falls back to the text the parser read when the two cannot be lined up', () => {
+    // Hangul letters join across pieces under NFKC.
+    const text = 'Acme \u1100\u1161';
+
+    const segments = highlight(text, [acme]);
+
+    expect(segments).toEqual([
+      { text: 'Acme', brandId: 1 },
+      { text: ' \uAC00' },
+    ]);
+  });
 });

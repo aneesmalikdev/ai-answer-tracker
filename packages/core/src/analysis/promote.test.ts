@@ -24,7 +24,7 @@ import { insertProject } from '../collector/testing.ts';
 import { ANALYSIS_VERSION } from '../contracts/analysis.ts';
 import { PARSER_VERSION } from '../contracts/parser.ts';
 import { nameKey } from './check.ts';
-import { promoteProducts } from './promote.ts';
+import { promoteProducts, windowStanding } from './promote.ts';
 
 let t: TestDatabase;
 let projectId: number;
@@ -713,5 +713,71 @@ describe('promoteProducts', () => {
       held: [],
       blocked: [],
     });
+  });
+});
+
+describe('windowStanding', () => {
+  it('gives the line and counts a product as the rule does, changing nothing', async () => {
+    await readAnswers(388);
+    await readAnswers(7, ['Zenith']);
+    await readAnswers(5, ['Zenith Pro']);
+
+    const standing = await windowStanding(t.db, projectId, { now });
+
+    expect(standing).toMatchObject({
+      minShare: 0.03,
+      minAnswers: 10,
+      windowDays: 14,
+      sample: 400,
+      // 3% of 400 answers is more than the minimum of 10.
+      line: 12,
+    });
+    // "Zenith" is also counted in the answers that list "Zenith Pro".
+    expect(standing.answersOf(nameKey('Zenith'))).toBe(12);
+    expect(standing.answersOf(nameKey('Zenith Pro'))).toBe(5);
+    // A tracked brand, and a name no answer lists.
+    expect(standing.answersOf(nameKey('Acme'))).toBeNull();
+    expect(standing.answersOf('nosuchproduct')).toBeNull();
+    expect(await t.db.select().from(brands)).toHaveLength(1);
+  });
+
+  it('says what the next run would do with each product at the line', async () => {
+    await t.db
+      .insert(brands)
+      .values({ projectId, name: 'Scrunch', caseSensitive: true });
+    await readAnswers(20, ['Alpha', 'Alpha Pro']);
+    await readAnswers(12, ['Beta']);
+    await readAnswers(11, ['ScrunchAI']);
+    await readAnswers(10, ['Signal']);
+    await readAnswers(30, [], { text: 'Signal strength matters. Acme helps.' });
+    await readAnswers(9, ['Gamma']);
+
+    const standing = await windowStanding(t.db, projectId, {
+      now,
+      maxPerRun: 1,
+    });
+
+    expect(standing.line).toBe(10);
+    const outcome = (name: string) => standing.outcomeOf(nameKey(name));
+    expect(outcome('Alpha')).toEqual({ outcome: 'added', by: null });
+    expect(outcome('Beta')).toEqual({ outcome: 'held', by: null });
+    expect(outcome('Alpha Pro')).toEqual({ outcome: 'product', by: 'Alpha' });
+    expect(outcome('ScrunchAI')).toEqual({ outcome: 'brand', by: 'Scrunch' });
+    expect(outcome('Signal')).toEqual({ outcome: 'common-word', by: null });
+    // Under the line.
+    expect(standing.answersOf(nameKey('Gamma'))).toBe(9);
+    expect(outcome('Gamma')).toBeNull();
+    // A dry run: nothing was added.
+    expect(await brandNames()).toEqual(['Acme', 'Scrunch']);
+  });
+
+  it('puts the line at the fewest answers the rule accepts', async () => {
+    // 3% of 401 answers is 12.03, so 12 answers are not enough.
+    await readAnswers(401);
+    const standing = await windowStanding(t.db, projectId, {
+      now,
+      minAnswers: 1,
+    });
+    expect(standing.line).toBe(13);
   });
 });

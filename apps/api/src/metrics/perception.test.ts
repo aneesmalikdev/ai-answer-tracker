@@ -38,6 +38,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { perception } from './perception.ts';
 import {
   DAY_ONE,
+  DAY_THREE,
   DAY_TWO,
   rate,
   seedMetricsFixture,
@@ -312,6 +313,53 @@ describe('perception', () => {
       perplexity: 0,
     });
     expect(engineCounts('Nimbus')).toMatchObject({ openai: 2, google: 0 });
+  });
+
+  it('says where each untracked product stands against the promotion rule', async () => {
+    // The rule looks at the last 14 days from now, not at the days asked for.
+    const body = await perception(
+      t.db,
+      f.projectId,
+      { from: DAY_ONE, to: DAY_ONE },
+      () => new Date(`${DAY_THREE}T12:00:00Z`),
+    );
+    expect(body.promotion).toEqual({
+      minShare: 0.03,
+      minAnswers: 10,
+      windowDays: 14,
+      sample: 5,
+      // The larger of 10 answers and 3% of 5.
+      line: 10,
+      maxPerRun: 5,
+    });
+    const whole = await perception(
+      t.db,
+      f.projectId,
+      {},
+      () => new Date(`${DAY_THREE}T12:00:00Z`),
+    );
+    expect(
+      whole.others.map((other) => [other.name, other.windowAnswers]),
+    ).toEqual([
+      ['Tidewater', 3],
+      ['Nimbus', 2],
+    ]);
+    // Both are under the line, so the next run does nothing with them.
+    expect(whole.others.map((other) => other.nextRun)).toEqual([null, null]);
+
+    // A year later the window holds no answer: nothing to count.
+    const later = await perception(
+      t.db,
+      f.projectId,
+      {},
+      () => new Date('2027-12-10T12:00:00Z'),
+    );
+    expect(later.promotion.sample).toBe(0);
+    expect(later.promotion.line).toBe(10);
+    expect(later.others.map((other) => other.windowAnswers)).toEqual([
+      null,
+      null,
+    ]);
   });
 
   it('leaves out ignored products, and a name that holds a tracked brand', async () => {

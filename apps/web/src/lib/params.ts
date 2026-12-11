@@ -25,3 +25,20 @@ export function toDay(
   }
   return Number.isNaN(Date.parse(`${value}T00:00:00Z`)) ? undefined : value;
 }
+
+/** The days a page is narrowed to. Both are inclusive; either can be absent. */
+export type DateRange = {
+  from?: string | undefined;
+  to?: string | undefined;
+};
+
+/**
+ * The date range in a page's address: `?from=2026-12-05&to=2026-12-11`. The
+ * links in the header write it, and every metrics route of the API takes the
+ * same two names, so the result can go straight into a request.
+ */
+export function toRange(
+  query: Record<string, string | string[] | undefined>,
+): DateRange {
+  return { from: toDay(query.from), to: toDay(query.to) };
+}

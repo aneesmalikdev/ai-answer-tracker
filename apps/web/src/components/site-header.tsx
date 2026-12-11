@@ -1,34 +1,38 @@
-import Link from 'next/link';
-import { SITE_NAME } from '@/lib/site';
+import { unstable_rethrow } from 'next/navigation';
+import { Suspense } from 'react';
+import { HeaderLinks, HeaderLinksFromAddress } from '@/components/header-links';
+import { Wordmark } from '@/components/wordmark';
+import { getProject, getVisibility } from '@/lib/api';
 
-const LINKS = [
-  { href: '/', label: 'Overview' },
-  { href: '/responses', label: 'Answers' },
-  { href: '/pipeline', label: 'Pipeline' },
-  { href: '/about', label: 'About' },
-] as const;
+/**
+ * The days that have answers, for the label beside the date range. The
+ * Overview asks for the same response, so it is fetched once. Null when the
+ * API does not answer: the header then shows without the days, and the page
+ * shows the error.
+ */
+async function daysWithAnswers(): Promise<string[] | null> {
+  try {
+    const project = await getProject();
+    const visibility = await getVisibility(project.id);
+    return visibility.days.map((entry) => entry.day);
+  } catch (error) {
+    unstable_rethrow(error);
+    return null;
+  }
+}
 
-export function SiteHeader() {
+export async function SiteHeader() {
+  const days = await daysWithAnswers();
   return (
-    <header className="border-b bg-card">
-      <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-3 sm:px-6">
-        <Link href="/" className="font-semibold">
-          {SITE_NAME}
-        </Link>
-        <nav aria-label="Main">
-          <ul className="flex flex-wrap gap-x-5 gap-y-1 text-sm">
-            {LINKS.map((link) => (
-              <li key={link.href}>
-                <Link
-                  href={link.href}
-                  className="text-muted-foreground hover:text-foreground hover:underline"
-                >
-                  {link.label}
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </nav>
+    <header className="hd">
+      <div className="wrap hd-in">
+        <Wordmark tag />
+        {/* The server can send this fallback before the links that read the
+            address. It has no range, so it shows no days rather than the days
+            of the whole period on a page that covers fewer. */}
+        <Suspense fallback={<HeaderLinks search="" days={null} />}>
+          <HeaderLinksFromAddress days={days} />
+        </Suspense>
       </div>
     </header>
   );

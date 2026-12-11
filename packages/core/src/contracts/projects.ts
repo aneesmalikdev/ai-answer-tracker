@@ -71,8 +71,28 @@ export const BrandSchema = z.object({
 });
 export type Brand = z.infer<typeof BrandSchema>;
 
+/**
+ * What the promotion step saw when it added a brand by itself: the answers
+ * that named the product, out of the answers it looked at.
+ */
+export const BrandPromotionSchema = z.object({
+  promotedAt: Timestamp,
+  answers: z.number().int().nonnegative(),
+  sample: z.number().int().nonnegative(),
+});
+export type BrandPromotion = z.infer<typeof BrandPromotionSchema>;
+
+/** A brand in the list, with how it came to be tracked. */
+export const BrandListItemSchema = BrandSchema.extend({
+  /** Null for a brand a person added; set for one the tracker added itself. */
+  promotion: BrandPromotionSchema.nullable(),
+});
+export type BrandListItem = z.infer<typeof BrandListItemSchema>;
+
 /** `GET /projects/:id/brands`: the project's brands in the order they were added. */
-export const BrandListSchema = z.object({ items: z.array(BrandSchema) });
+export const BrandListSchema = z.object({
+  items: z.array(BrandListItemSchema),
+});
 export type BrandList = z.infer<typeof BrandListSchema>;
 
 /** `POST /projects/:id/brands` */

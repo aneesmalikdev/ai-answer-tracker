@@ -105,6 +105,18 @@ describe('brands', () => {
           domain: null,
           caseSensitive: false,
           createdAt,
+          promotion: null,
+        },
+        {
+          id: 8,
+          projectId: 1,
+          name: 'Zenith',
+          aliases: [],
+          domain: null,
+          caseSensitive: true,
+          createdAt,
+          // Added by the tracker itself.
+          promotion: { promotedAt: createdAt, answers: 12, sample: 320 },
         },
       ],
     };

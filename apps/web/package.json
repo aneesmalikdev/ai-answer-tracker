@@ -13,12 +13,9 @@
     "@tracker/core": "workspace:*",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
-    "cn": "^0.5.2",
     "next": "^16.5.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "recharts": "^3.11.3",
-    "shadcn": "^4.24.1",
     "tailwindcss": "^4.3.5",
     "zod": "^4.6.7"
   }

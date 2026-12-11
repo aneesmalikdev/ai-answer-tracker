@@ -24,7 +24,7 @@ Run from the repository root. Needs Node.js 24 or newer (CI runs 26), pnpm 12, a
 ## Layout
 
 - `apps/api` and `apps/worker` are Fastify services.
-- `apps/web` is the dashboard: Next.js (App Router), Tailwind CSS, shadcn/ui components in `src/components/ui`, and Recharts. Its server components read everything from the API through `src/lib/api.ts`; it has no database access. It imports only `@tracker/core` (the contracts). Next.js has changed since most examples were written: read the guide in `apps/web/node_modules/next/dist/docs/` before changing how a page fetches, caches, or handles errors.
+- `apps/web` is the dashboard: Next.js (App Router), the design's stylesheet `src/app/design.css` (its class names are the designer's prototype's), and Tailwind CSS utilities beside it. Charts are SVG drawn on the server. Its server components read everything from the API through `src/lib/api.ts`; it has no database access. It imports only `@tracker/core` (the contracts). Next.js has changed since most examples were written: read the guide in `apps/web/node_modules/next/dist/docs/` before changing how a page fetches, caches, or handles errors.
 - `Dockerfile` builds one image for every workload but the dashboard, which has `apps/web/Dockerfile`. `infra/setup.sh <step>` holds every `gcloud` command; only Anees runs it.
 - `packages/db` holds the SQL migrations, the Drizzle schema, `createDb()`, and the test helper.
 - `packages/core/src/contracts` holds the shared types and zod schemas. `@tracker/core` exports exactly this folder.

@@ -4,7 +4,7 @@ import {
   ProjectListSchema,
   PromptListSchema,
 } from '@tracker/core';
-import { brands, projects, prompts } from '@tracker/db';
+import { brands, projects, promotions, prompts } from '@tracker/db';
 import { createTestDatabase, type TestDatabase } from '@tracker/db/testing';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -72,6 +72,33 @@ describe('GET /projects/:id/brands', () => {
       ['Acme', ['Acme Inc'], 'acme.example', false],
       ['Globex', [], null, true],
     ]);
+  });
+
+  it('says which brands the tracker added itself, and what it saw', async () => {
+    const before = BrandListSchema.parse(
+      (await get(`/projects/${project.one}/brands`)).json(),
+    );
+    expect(before.items.map((item) => item.promotion)).toEqual([null, null]);
+
+    const globex = before.items.find((item) => item.name === 'Globex')!;
+    const promotedAt = new Date('2026-12-11T03:30:00Z');
+    await t.db
+      .insert(promotions)
+      .values({ brandId: globex.id, answers: 12, sample: 320, promotedAt });
+    try {
+      const after = BrandListSchema.parse(
+        (await get(`/projects/${project.one}/brands`)).json(),
+      );
+      expect(after.items.map((item) => [item.name, item.promotion])).toEqual([
+        ['Acme', null],
+        [
+          'Globex',
+          { promotedAt: promotedAt.toISOString(), answers: 12, sample: 320 },
+        ],
+      ]);
+    } finally {
+      await t.db.delete(promotions);
+    }
   });
 
   it('answers an empty list for a project with no brands', async () => {

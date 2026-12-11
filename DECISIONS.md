@@ -620,3 +620,38 @@ A second review, of the fixes, found 12 smaller points; the two that mattered ar
 - **Rejected: tracking the top 100 untracked products.** Most are named in under 1% of answers, so their rows would be noise, and each needs a check that it is a real product of this kind. The rule adds the ones the answers keep naming.
 - **Rejected: a `source` column on `brands`.** The brand contract matches the table column for column, and the promotion record (when, and on what numbers) fits a table of its own better than three nullable columns. The API does not show yet which brands were promoted; that is a contract change for the dashboard step.
 - **Rejected: letting the model decide what is a product of the tracked kind.** It would be one more unchecked judgement. The rule counts, and the ignore list is short and public.
+
+## The dashboard's new design (11 December 2026)
+
+### The design
+
+- **The design was made with Claude Design from a written brief** (the pages, what each must show, the rules for numbers), and came back as a clickable prototype of ten routes in light and dark. The dashboard ports its markup and keeps its class names, so a screen can be compared with the prototype element by element.
+- **One stylesheet, `src/app/design.css`, generated from the prototype's.** It is scoped under `.aat` on `<body>` and sits in Tailwind's `components` layer, so Tailwind utilities still win where a page uses them.
+- **Tailwind without its reset.** The prototype was written against the browser's defaults (underlined links, list and paragraph margins); the reset would have removed them on every page.
+- **IBM Plex Sans and Plex Mono through `next/font`.** This reverses the system-font decision: the design depends on the monospace figures. `next build` downloads the files and the site serves them itself, so a visitor's browser asks no font service. The build needs network access.
+- **A theme switch in the header.** This reverses "no switch". Without a choice the page follows the system setting. The choice is kept in a cookie (`theme`, one year), and the server writes it on `<html>` as `data-theme`, so the page arrives in the chosen theme and no script runs before the first paint. Every rule of `design.css` that depends on the theme is written for both: the system setting and the choice.
+- **Logos.** Each brand, engine and cited site has a small tile with its first letter, and the site's icon painted over it. The icon comes through the dashboard's own route `/logo/<domain>`, which asks a public favicon service on the server and follows exactly one redirect to that service's static host. A visitor's browser only asks this site. The domain is checked as a host name first; icons are kept a week. A brand with no known site keeps the letter. The name is always written beside the tile.
+- **shadcn/ui and Recharts are gone.** No page used the card and table components after the port, and the charts are now SVG drawn on the server (`src/lib/line-chart.ts`), with a table of the same numbers under each.
+
+### What the pages do
+
+- **Seven pages in the header, plus a page per brand.** Overview, Prompts, Engines, Sources, Answers, Pipeline, Method; `/brands/<id>` is new, as are `/prompts`, `/engines` and `/sources`.
+- **Still no client state.** Sorting the brand table (`?sort=&dir=`) and choosing the five brands the chart highlights (`?hl=`) are links, so a view can be shared and works without JavaScript. The only client components are the header's links and the theme switch.
+- **A rate is never shown without its sample,** "no data" carries its reason, and a value resting on fewer than 30 answers carries the thin mark. Where a whole table is thin, it says so once instead of marking every cell.
+- **The model's readings sit only inside the hatched, labelled block** ("Read by a language model"), so they are not taken for counts.
+- **A full day is computed** as the active prompts × the engines × 4 runs, because the API does not return the schedule. A newest day short of it is marked "in progress".
+- **Wording that the data may not support was changed.** The prototype's sentences such as "Perplexity supplies most citations" are printed only when the numbers say so; otherwise the page states the count.
+
+### Additions to the API
+
+- **`GET /projects/:id/brands` says which brands the tracker added itself:** each item has `promotion` (`promotedAt`, and the answers that named it out of how many) or null. The dashboard marks those brands "auto-added". This settles the earlier "the API does not show yet which brands were promoted".
+- **`/metrics/perception` says where each untracked product stands against the rule:** a `promotion` block (`minShare`, `minAnswers`, `windowDays`, `sample`, `line`, the answers needed now, and `maxPerRun`) and `windowAnswers` on each product of `others`, counted as the rule counts. The window is the rule's 14 days, so it can differ from the date range shown, and the page says so.
+- **And what the next daily run would do with a product at the line** (`nextRun` on each product of `others`): add it; add it in a later run, because a run adds at most five; or leave it for a person, with the reason and the name it clashes with. The route runs the rule as a dry run on the same window, so the page and the job cannot disagree. On the 320 answers of 11 December, before the first run, it gives the five products that run added, and "Goodie AI" left for a person beside Goodie.
+- **`line` is found with the rule's own test,** the fewest answers it accepts, so a rounding can never put the line one answer away from the rule.
+- **All are additions;** nothing was removed or renamed.
+- **Not returned, so not shown:** citations per engine, and a link from a cited domain to its answers.
+
+### The header and the footer
+
+- **The header always says which days the page covers:** the days with answers in the chosen range, or in the whole period ("10 Dec to 11 Dec 2026 · 2 days"). The layout fetches the days once; the Overview asks for the same response, so it comes from the cache. When the API does not answer, the header shows without the days and the page shows the error.
+- **No link to the source code while the repository is private.** A visitor would get a 404 from GitHub. `REPOSITORY_PUBLIC` in `apps/web/src/lib/site.ts` turns the footer link and the Method page's link on; it is set to true in the change that makes the repository public. Rejected: a setting on the Cloud Run service, which every later deploy line would have to carry.

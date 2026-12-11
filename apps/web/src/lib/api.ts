@@ -3,17 +3,25 @@
 // runs in the browser.
 
 import {
+  BrandDetailResponseSchema,
+  BrandListSchema,
+  CoMentionsResponseSchema,
+  EnginesResponseSchema,
+  PerceptionResponseSchema,
   PipelineResponseSchema,
   ProjectListSchema,
   PromptListSchema,
+  PromptsResponseSchema,
   ResponseDetailSchema,
   ResponseListSchema,
+  SourcesResponseSchema,
   VisibilityResponseSchema,
   VolatilityResponseSchema,
   type Project,
 } from '@tracker/core';
 import { connection } from 'next/server';
 import type * as z from 'zod';
+import type { DateRange } from './params.ts';
 
 /** How long Next.js serves a fetched API response again, in seconds. */
 const REVALIDATE_SECONDS = 300;
@@ -80,20 +88,84 @@ export async function getProject(): Promise<Project> {
   return project;
 }
 
-export const getVisibility = (projectId: number) =>
+/**
+ * The metrics below take the date range of the page: `toRange()` in
+ * lib/params reads it from the address. Without one they cover every day.
+ */
+export const getVisibility = (projectId: number, range: DateRange = {}) =>
   mustGet(
-    `/projects/${projectId}/metrics/visibility`,
+    withQuery(`/projects/${projectId}/metrics/visibility`, range),
     VisibilityResponseSchema,
   );
 
-export const getVolatility = (projectId: number) =>
+export const getVolatility = (projectId: number, range: DateRange = {}) =>
   mustGet(
-    `/projects/${projectId}/metrics/volatility`,
+    withQuery(`/projects/${projectId}/metrics/volatility`, range),
     VolatilityResponseSchema,
   );
 
-export const getPipeline = (projectId: number) =>
-  mustGet(`/projects/${projectId}/metrics/pipeline`, PipelineResponseSchema);
+export const getPipeline = (projectId: number, range: DateRange = {}) =>
+  mustGet(
+    withQuery(`/projects/${projectId}/metrics/pipeline`, range),
+    PipelineResponseSchema,
+  );
+
+/** Prompts by brands: the mention rate of every pair. */
+export const getPromptMatrix = (projectId: number, range: DateRange = {}) =>
+  mustGet(
+    withQuery(`/projects/${projectId}/metrics/prompts`, range),
+    PromptsResponseSchema,
+  );
+
+/** The profile of each engine and the agreement of each pair. */
+export const getEngines = (projectId: number, range: DateRange = {}) =>
+  mustGet(
+    withQuery(`/projects/${projectId}/metrics/engines`, range),
+    EnginesResponseSchema,
+  );
+
+/** The brand pairs that answers name together. */
+export const getCoMentions = (projectId: number, range: DateRange = {}) =>
+  mustGet(
+    withQuery(`/projects/${projectId}/metrics/comentions`, range),
+    CoMentionsResponseSchema,
+  );
+
+/** The model stage's readings, and the products that are not tracked. */
+export const getPerception = (projectId: number, range: DateRange = {}) =>
+  mustGet(
+    withQuery(`/projects/${projectId}/metrics/perception`, range),
+    PerceptionResponseSchema,
+  );
+
+/**
+ * The cited sources; with `brandId`, only in the answers that name that
+ * brand. Null when the project has no such brand.
+ */
+export const getSources = (
+  projectId: number,
+  range: DateRange = {},
+  brandId?: number,
+) =>
+  get(
+    withQuery(`/projects/${projectId}/metrics/sources`, { ...range, brandId }),
+    SourcesResponseSchema,
+  );
+
+/** Everything for one brand's page, or null when no brand has that id. */
+export const getBrandDetail = (
+  projectId: number,
+  brandId: number,
+  range: DateRange = {},
+) =>
+  get(
+    withQuery(`/projects/${projectId}/metrics/brands/${brandId}`, range),
+    BrandDetailResponseSchema,
+  );
+
+/** The tracked brands, each with how it came to be tracked. */
+export const getBrands = (projectId: number) =>
+  mustGet(`/projects/${projectId}/brands`, BrandListSchema);
 
 export const getPrompts = (projectId: number) =>
   mustGet(`/projects/${projectId}/prompts`, PromptListSchema);

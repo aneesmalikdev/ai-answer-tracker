@@ -674,7 +674,57 @@ export const PerceptionResponseSchema = z.object({
       answers: RateSchema,
       /** One entry per engine in `engines`: read answers of that engine that name it. */
       byEngine: z.array(z.object({ engineId: EngineIdSchema, answers: Count })),
+      /**
+       * Read answers in the window of `promotion` that name it, counted as the
+       * rule counts them: also under a longer name that holds this one. It
+       * does not follow the date range of the request. Null when no answer of
+       * the window lists it, or the rule leaves the name out.
+       */
+      windowAnswers: Count.nullable(),
+      /**
+       * What the next daily run would do with it, from a dry run of the rule.
+       * Null below the line, and when `windowAnswers` is null.
+       * 'added': it adds it. 'held': it adds others first, and this one in a
+       * later run, because a run adds at most five. The rest leave it for a
+       * person: 'brand', 'product', 'ignored': its name shares words with the
+       * tracked brand, the product the rule takes first, or the ignored name
+       * `by`; 'common-word': the parser finds the name in at least four times
+       * the answers that list it, so it may be an ordinary word.
+       */
+      nextRun: z
+        .object({
+          outcome: z.enum([
+            'added',
+            'held',
+            'brand',
+            'product',
+            'ignored',
+            'common-word',
+          ]),
+          /** The name it clashes with; null for 'added', 'held', 'common-word'. */
+          by: z.string().nullable(),
+        })
+        .nullable(),
     }),
   ),
+  /**
+   * The rule that turns a product of `others` into a tracked brand, and where
+   * it stands now. A product is added when its `windowAnswers` reaches `line`
+   * and no name clash leaves it for a person.
+   */
+  promotion: z.object({
+    /** The share of the window's read answers that must name a product. */
+    minShare: z.number(),
+    /** And at least this many answers. */
+    minAnswers: Count,
+    /** The window: runs of the last this many days. */
+    windowDays: Count,
+    /** Read answers in the window. */
+    sample: Count,
+    /** The answers a product needs: both thresholds together. */
+    line: Count,
+    /** The most products one run adds; it runs once a day. */
+    maxPerRun: Count,
+  }),
 });
 export type PerceptionResponse = z.infer<typeof PerceptionResponseSchema>;

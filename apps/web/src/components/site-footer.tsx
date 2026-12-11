@@ -1,34 +1,72 @@
 import Link from 'next/link';
-import { getProject, getVisibility } from '@/lib/api';
-import { dayRange } from '@/lib/format';
+import { Wordmark } from '@/components/wordmark';
+import { dateTime, day } from '@/lib/format';
+import { REPOSITORY_URL } from '@/lib/site';
 
-/** The days the data covers, or null when the API cannot say. */
-async function dataRange(): Promise<string | null> {
-  try {
-    const project = await getProject();
-    return dayRange((await getVisibility(project.id)).range);
-  } catch {
-    // The footer must not take a page down with it.
-    return null;
-  }
+/** The first and last day with answers, as every metrics response states it. */
+export interface DataRange {
+  firstDay: string | null;
+  lastDay: string | null;
 }
 
-export async function SiteFooter() {
-  const range = await dataRange();
+/**
+ * The band under every page. `range` and `computedAt` come from the page,
+ * because only the page knows which numbers it shows: pass `range` and
+ * `generatedAt` of a metrics response. A page without numbers leaves both out.
+ */
+export function SiteFooter({
+  range,
+  computedAt,
+}: {
+  range?: DataRange | null;
+  computedAt?: string | null;
+}) {
   return (
-    <footer className="mt-12 border-t">
-      <div className="mx-auto max-w-6xl space-y-1 px-4 py-6 text-sm text-muted-foreground sm:px-6">
-        <p>
-          An independent project. It is not affiliated with, or endorsed by, any
-          company shown here.
-        </p>
-        <p>
-          {range
-            ? `Answers collected ${range} (UTC), from each provider's API with web search on.`
-            : 'No answers have been collected yet.'}{' '}
-          <Link href="/about" className="underline hover:text-foreground">
-            How it is measured
-          </Link>
+    <footer className="ft">
+      <div
+        className="wrap"
+        style={{
+          paddingTop: 26,
+          paddingBottom: 36,
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit,minmax(240px,1fr))',
+          gap: '14px 40px',
+        }}
+      >
+        <div>
+          <Wordmark style={{ padding: '0 0 10px' }} />
+          <p style={{ margin: 0 }}>
+            <b>An independent, open-source project.</b> It is not affiliated
+            with, endorsed by, or paid by any company shown here.
+          </p>
+        </div>
+        {range || computedAt ? (
+          <p style={{ margin: 0, alignSelf: 'end' }}>
+            {range ? (
+              <>
+                {range.firstDay && range.lastDay
+                  ? `Data from ${day(range.firstDay)} to ${day(range.lastDay)}.`
+                  : 'No answers in this date range.'}
+                <br />
+              </>
+            ) : null}
+            {computedAt
+              ? `Numbers computed ${dateTime(computedAt)}; they can be up to five minutes old. `
+              : null}
+            All times are UTC.
+          </p>
+        ) : null}
+        <p
+          style={{
+            margin: 0,
+            display: 'flex',
+            flexWrap: 'wrap',
+            gap: '8px 18px',
+            alignSelf: 'end',
+          }}
+        >
+          <Link href="/about">Method and limits</Link>
+          {REPOSITORY_URL ? <a href={REPOSITORY_URL}>Source code</a> : null}
         </p>
       </div>
     </footer>

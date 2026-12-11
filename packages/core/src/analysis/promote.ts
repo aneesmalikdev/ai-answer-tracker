@@ -124,6 +124,21 @@ export interface PromoteResult {
   blocked: BlockedProduct[];
 }
 
+/**
+ * What the next run would do with a product that meets the rule:
+ * 'added'       add it;
+ * 'held'        leave it for a later run, past the limit of one run;
+ * 'brand'       leave it for a person: its name clashes with the tracked brand `by`;
+ * 'product'     the same, with the product `by`, which the rule takes first;
+ * 'ignored'     the same, with the ignored name `by`;
+ * 'common-word' the same: the parser finds the name far more often than the readings list it.
+ */
+export interface RuleOutcome {
+  outcome: 'added' | 'held' | 'brand' | 'product' | 'ignored' | 'common-word';
+  /** The name it clashes with; null for 'added', 'held' and 'common-word'. */
+  by: string | null;
+}
+
 /** Whether the parser finds one of `list` in `text`, as whole words. */
 function names(text: string, list: readonly ParserBrand[]): boolean {
   return (
@@ -320,46 +335,16 @@ function mostNamedFirst(
   );
 }
 
-/**
- * Finds the untracked products of one project that meet the rule and adds
- * them as brands.
- *
- * Counted are the answers of runs in the window that the model stage has
- * read. Left out without a word:
- * - a product on the project's ignore list;
- * - a product in whose name, or alias, the parser finds a tracked brand, in
- *   any capitals (a reading made before that brand was tracked can still
- *   list it);
- * - a one-word name that the readings write in lower case only.
- *
- * Every other product is counted in the answers that list it or a longer
- * name that holds it. A longer name that holds an ignored name gives its
- * answers to no other product.
- *
- * A product that meets the rule is reported as blocked, and not added, when
- * its name or an alias
- * - holds an ignored name, or is part of one;
- * - is part of a tracked brand's name, or is that brand's key with or
- *   without a trailing "ai";
- * - clashes in the same way with a product accepted before it. The order is:
- *   most answers first, then the shorter name, so the short form of a product
- *   comes before its long forms;
- * - or is found by the parser in PROMOTE_MAX_FOUND_RATIO times the answers
- *   that list it. Such a name does not stand in the way of a longer one.
- *
- * The caller parses the stored answers again afterwards
- * (`reparseForNewBrands`), so the new brand has its history.
- */
-export async function promoteProducts(
+/** The window's read answers and the products they list, as the rule sees them. */
+async function loadWindow(
   db: Database,
   projectId: number,
-  opts: PromoteOptions = {},
-): Promise<PromoteResult> {
+  opts: Pick<PromoteOptions, 'minShare' | 'minAnswers' | 'windowDays'>,
+  now: Date,
+) {
   const minShare = opts.minShare ?? PROMOTE_MIN_SHARE;
   const minAnswers = opts.minAnswers ?? PROMOTE_MIN_ANSWERS;
   const windowDays = opts.windowDays ?? PROMOTE_WINDOW_DAYS;
-  const maxPerRun = opts.maxPerRun ?? PROMOTE_MAX_PER_RUN;
-  const now = (opts.now ?? (() => new Date()))();
   const since = new Date(now.getTime() - windowDays * 86_400_000);
 
   // An answer the model stage has read, in the window.
@@ -377,7 +362,6 @@ export async function promoteProducts(
     .innerJoin(analyses, eq(analyses.responseId, responses.id))
     .where(read);
   const sample = counted?.sample ?? 0;
-  if (sample === 0) return { sample, promoted: [], held: [], blocked: [] };
 
   // One row per answer and product. An answer holds a key once.
   const listedRows = await db
@@ -426,6 +410,7 @@ export async function promoteProducts(
   // holds. `covered` products hold an ignored name: they do neither.
   const open: Listed[] = [];
   const covered: { product: Listed; by: string }[] = [];
+  const byProductKey = new Map<string, Listed>();
   for (const [key, bySpelling] of byKey) {
     if (takenKeys.has(key)) continue;
     const product = listedProduct(bySpelling);
@@ -434,10 +419,177 @@ export async function promoteProducts(
     const cover = ignored.find((entry) => holds(product.forms, entry.forms));
     if (cover) covered.push({ product, by: cover.name });
     else open.push(product);
+    byProductKey.set(key, product);
   }
 
   const meetsRule = (answers: number) =>
     answers >= minAnswers && answers / sample >= minShare;
+  return {
+    minShare,
+    minAnswers,
+    windowDays,
+    sample,
+    read,
+    tracked,
+    ignored,
+    open,
+    covered,
+    byProductKey,
+    meetsRule,
+  };
+}
+
+type Window = Awaited<ReturnType<typeof loadWindow>>;
+
+/** Where the untracked products stand against the rule right now. */
+export interface WindowStanding {
+  minShare: number;
+  minAnswers: number;
+  windowDays: number;
+  /** Answers of the window that the model stage has read. */
+  sample: number;
+  /** The answers a product needs to be added: both thresholds together. */
+  line: number;
+  /** The most products one run adds. */
+  maxPerRun: number;
+  /**
+   * The answers of the window that name the product with this name key,
+   * counted as the rule counts them: also under a longer name that holds
+   * it. Null for a key the rule leaves out, or that no answer of the window
+   * lists.
+   */
+  answersOf(key: string): number | null;
+  /**
+   * What the next run would do with the product with this name key, from a
+   * dry run of the rule on the same window. Null for a product under the line.
+   */
+  outcomeOf(key: string): RuleOutcome | null;
+}
+
+/**
+ * The rule's numbers, the count of each untracked product, and what the next
+ * run would do with each product that meets the rule, without changing
+ * anything. The dashboard shows a product's distance from the line with it.
+ */
+export async function windowStanding(
+  db: Database,
+  projectId: number,
+  opts: Pick<
+    PromoteOptions,
+    'minShare' | 'minAnswers' | 'windowDays' | 'maxPerRun' | 'now'
+  > = {},
+): Promise<WindowStanding> {
+  const now = (opts.now ?? (() => new Date()))();
+  const window = await loadWindow(db, projectId, opts, now);
+  const everyProduct = [
+    ...window.open,
+    ...window.covered.map((entry) => entry.product),
+  ];
+  const isOpen = new Set(window.open);
+
+  // The fewest answers that meet the rule, found with the rule's own test,
+  // so the line and the rule never differ by a rounding.
+  let line = Math.max(
+    window.minAnswers,
+    Math.floor(window.minShare * window.sample),
+  );
+  while (!window.meetsRule(line)) line += 1;
+
+  const next = await promoteFrom(
+    db,
+    projectId,
+    window,
+    { ...opts, dryRun: true },
+    now,
+  );
+  const outcomes = new Map<string, RuleOutcome>();
+  for (const product of next.promoted) {
+    outcomes.set(nameKey(product.name), { outcome: 'added', by: null });
+  }
+  for (const product of next.held) {
+    outcomes.set(nameKey(product.name), { outcome: 'held', by: null });
+  }
+  for (const product of next.blocked) {
+    outcomes.set(nameKey(product.name), {
+      outcome:
+        product.reason === 'added' || product.reason === 'waiting'
+          ? 'product'
+          : product.reason,
+      by: product.by === '' ? null : product.by,
+    });
+  }
+
+  return {
+    minShare: window.minShare,
+    minAnswers: window.minAnswers,
+    windowDays: window.windowDays,
+    sample: window.sample,
+    line,
+    maxPerRun: opts.maxPerRun ?? PROMOTE_MAX_PER_RUN,
+    outcomeOf: (key) => outcomes.get(key) ?? null,
+    answersOf(key) {
+      const product = window.byProductKey.get(key);
+      if (product === undefined) return null;
+      return answersNaming(
+        product,
+        isOpen.has(product) ? window.open : everyProduct,
+      );
+    },
+  };
+}
+
+/**
+ * Finds the untracked products of one project that meet the rule and adds
+ * them as brands.
+ *
+ * Counted are the answers of runs in the window that the model stage has
+ * read. Left out without a word:
+ * - a product on the project's ignore list;
+ * - a product in whose name, or alias, the parser finds a tracked brand, in
+ *   any capitals (a reading made before that brand was tracked can still
+ *   list it);
+ * - a one-word name that the readings write in lower case only.
+ *
+ * Every other product is counted in the answers that list it or a longer
+ * name that holds it. A longer name that holds an ignored name gives its
+ * answers to no other product.
+ *
+ * A product that meets the rule is reported as blocked, and not added, when
+ * its name or an alias
+ * - holds an ignored name, or is part of one;
+ * - is part of a tracked brand's name, or is that brand's key with or
+ *   without a trailing "ai";
+ * - clashes in the same way with a product accepted before it. The order is:
+ *   most answers first, then the shorter name, so the short form of a product
+ *   comes before its long forms;
+ * - or is found by the parser in PROMOTE_MAX_FOUND_RATIO times the answers
+ *   that list it. Such a name does not stand in the way of a longer one.
+ *
+ * The caller parses the stored answers again afterwards
+ * (`reparseForNewBrands`), so the new brand has its history.
+ */
+export async function promoteProducts(
+  db: Database,
+  projectId: number,
+  opts: PromoteOptions = {},
+): Promise<PromoteResult> {
+  const now = (opts.now ?? (() => new Date()))();
+  const window = await loadWindow(db, projectId, opts, now);
+  return promoteFrom(db, projectId, window, opts, now);
+}
+
+/** The rule on a window already loaded. */
+async function promoteFrom(
+  db: Database,
+  projectId: number,
+  window: Window,
+  opts: PromoteOptions,
+  now: Date,
+): Promise<PromoteResult> {
+  const maxPerRun = opts.maxPerRun ?? PROMOTE_MAX_PER_RUN;
+  const { sample, read, tracked, ignored, open, covered, meetsRule } = window;
+  if (sample === 0) return { sample, promoted: [], held: [], blocked: [] };
+
   const blocked: BlockedProduct[] = [];
 
   // A covered product is counted as if it could be promoted, so that a

@@ -23,6 +23,9 @@ export {
   type PromoteOptions,
   type PromoteResult,
   type Promotion,
+  type RuleOutcome,
+  type WindowStanding,
+  windowStanding,
 } from './promote.ts';
 export { INSTRUCTIONS, REPLY_JSON_SCHEMA, userMessage } from './prompt.ts';
 export {

@@ -1,10 +1,28 @@
 import type { Metadata } from 'next';
+import { IBM_Plex_Mono, IBM_Plex_Sans } from 'next/font/google';
+import { cookies } from 'next/headers';
 import type { ReactNode } from 'react';
-import { Suspense } from 'react';
-import { SiteFooter } from '@/components/site-footer';
 import { SiteHeader } from '@/components/site-header';
 import { SITE_NAME } from '@/lib/site';
+import { THEME_COOKIE, toTheme } from '@/lib/theme';
 import './globals.css';
+import './design.css';
+
+// `next build` downloads both families and serves them from this site, so a
+// visitor's browser asks the font service for nothing. design.css reads the
+// two variables in its --font-sans and --font-mono stacks.
+const plexSans = IBM_Plex_Sans({
+  weight: ['400', '500', '600', '700'],
+  subsets: ['latin'],
+  display: 'swap',
+  variable: '--font-plex-sans',
+});
+const plexMono = IBM_Plex_Mono({
+  weight: ['400', '500', '600'],
+  subsets: ['latin'],
+  display: 'swap',
+  variable: '--font-plex-mono',
+});
 
 export const metadata: Metadata = {
   title: { default: SITE_NAME, template: `%s · ${SITE_NAME}` },
@@ -12,24 +30,31 @@ export const metadata: Metadata = {
     'Which brands four AI engines name when asked the same buyer questions, measured from stored answers.',
 };
 
-export default function RootLayout({ children }: { children: ReactNode }) {
+/**
+ * The header and the page under it. Each page renders its own <main> and
+ * footer through PageShell, because the footer states what that page loaded.
+ */
+export default async function RootLayout({
+  children,
+}: {
+  children: ReactNode;
+}) {
+  // The theme the reader chose with the switch in the header. Without the
+  // cookie there is no attribute, and design.css follows the system setting.
+  const theme = toTheme((await cookies()).get(THEME_COOKIE)?.value);
   return (
-    <html lang="en">
+    <html
+      lang="en"
+      className={`${plexSans.variable} ${plexMono.variable}`}
+      data-theme={theme}
+    >
       {/* Browser extensions add attributes to <body> before React starts. */}
-      <body className="min-h-dvh antialiased" suppressHydrationWarning>
-        <a
-          href="#main"
-          className="sr-only focus:not-sr-only focus:absolute focus:m-2 focus:rounded-md focus:bg-card focus:px-3 focus:py-2"
-        >
+      <body className="aat" suppressHydrationWarning>
+        <a className="skip" href="#main">
           Skip to the content
         </a>
         <SiteHeader />
-        <main id="main" className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
-          {children}
-        </main>
-        <Suspense fallback={null}>
-          <SiteFooter />
-        </Suspense>
+        {children}
       </body>
     </html>
   );
