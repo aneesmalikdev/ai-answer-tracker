@@ -682,3 +682,11 @@ A second review, of the fixes, found 12 smaller points; the two that mattered ar
 - **The local steps were run as written,** on a fresh database with an `.env` copied from `.env.example`: 80 fake answers, all parsed and read by the fake model, shown by the API and the dashboard.
 - **Gemini's failed first runs are stated with their cause,** because its 40 of 120 would otherwise read as a fault of the code.
 - **The collection queues of Phase 4 are described as not built,** under what changes at 100 times the volume, where the reason for them is measured: one engine's run would take about 4 hours.
+
+## A warm dashboard (12 December 2026)
+
+- **The dashboard keeps one instance running (`--min-instances=1`).** This reverses "Rejected for now: keeping one instance of each running" for the dashboard only. A first visit after a quiet hour took about 8 seconds in the browser.
+- **Where the time went, from the request logs of 11 and 12 December:** a cold load of `/` took 6.5 to 6.8 s on the server. About 2.8 s passed before the dashboard's first call to the API, and that call (`/projects`) took 2.6 to 2.9 s, because the API had scaled to zero too.
+- **A warm dashboard alone saves its own start, not the API's.** Its fetches are kept for five minutes, and Next.js fetches a stale entry again before it renders the page (`fetch` reference, `force-cache`), so after five quiet minutes the page still waits for a cold API.
+- **The cost is the idle rate of one instance of 1 vCPU and 512 MiB.** Frankfurt is a Tier 2 region for Cloud Run. Request-based billing charges a minimum instance at a lower rate while it serves nothing.
+- **Open: the API.** Keeping one API instance as well would remove the other 2.6 to 2.9 s, at the same idle cost.

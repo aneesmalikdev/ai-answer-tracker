@@ -869,6 +869,9 @@ step_web() {
   require_image "$WEB_IMAGE"
   # Public, like the API. It holds no secret and has no database access: it
   # reads everything from the API's public routes.
+  # One instance stays up, so a visit after a quiet hour does not wait for the
+  # dashboard to start (about 2.8 s). An idle instance is billed at Cloud Run's
+  # lower idle rate.
   local api
   api="$(service_url tracker-api)"
   [[ -n "$api" ]] || die "deploy the api first"
@@ -879,7 +882,7 @@ step_web() {
     --service-account="$(account web)" \
     --set-env-vars="API_URL=$api,PROJECT_SLUG=$PROJECT_SLUG" \
     --no-invoker-iam-check \
-    --min-instances=0 \
+    --min-instances=1 \
     --max-instances=2 \
     --cpu=1 \
     --memory=512Mi
