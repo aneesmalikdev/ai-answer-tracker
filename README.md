@@ -213,4 +213,4 @@ Today the tracker makes 320 calls a day (20 prompts, 4 engines, 4 runs). At 100 
 
 ## Author
 
-Built by Anees Malik. Questions, corrections, and ideas are welcome at theamdev@gmail.com. Also on [GitHub](https://github.com/aneesmalikdev) and [LinkedIn](https://www.linkedin.com/in/theaneesmalik).
+Built by Anees Malik. Questions, corrections, and ideas are welcome at theaneesmalik@gmail.com. Also on [GitHub](https://github.com/aneesmalikdev) and [LinkedIn](https://www.linkedin.com/in/theaneesmalik).
